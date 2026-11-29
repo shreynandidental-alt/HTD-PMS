@@ -5003,7 +5003,9 @@ async function renderPatientFormSheet(p, clinics, isEdit, dupWarningHtml){
     <div class="field-row">
       <div class="field"><label>Preferred Clinic</label>
         <select id="pfClinic">
-          ${clinics.map(c=>`<option value="${c.id}" ${p.preferredClinicId===c.id?'selected':''}>${escapeHtml(c.name.replace('Healing Touch Dental – ',''))}</option>`).join("")}
+          ${!p.preferredClinicId && !currentUserRestrictedClinicId ? `<option value="" selected>— Not set —</option>` : ""}
+          ${p.preferredClinicId && !clinics.some(c=>c.id===p.preferredClinicId) ? `<option value="${escapeAttr(p.preferredClinicId)}" selected>(current clinic)</option>` : ""}
+          ${clinics.map(c=>`<option value="${c.id}" ${(p.preferredClinicId===c.id || (!p.preferredClinicId && currentUserRestrictedClinicId===c.id))?'selected':''}>${escapeHtml(c.name.replace('Healing Touch Dental – ',''))}</option>`).join("")}
         </select>
       </div>
       <div class="field"><label>Treating Doctor</label>${doctorSelectHtml("pfDoctor", p.treatingDoctor, doctors)}</div>
@@ -5236,7 +5238,13 @@ async function savePatientFromForm(p, clinics, isEdit){
     openNewPatientFollowUp(updated);
   }else{
     closeSheet();
-    if(currentPage==="patientProfile" && profilePatientId===updated.id) renderPatientProfileSheet(updated.id);
+    if(currentPage==="patientProfile" && profilePatientId===updated.id){
+      // A clinic-limited login can't see a patient moved to another clinic;
+      // say so instead of showing "Patient not found".
+      const stillVisible = (await dbGetAll("patients")).some(x=>x.id===updated.id);
+      if(stillVisible) renderPatientProfileSheet(updated.id);
+      else { showToast("Saved — this patient is now with another clinic, so they're no longer in your list"); goTo(profileReturnPage && profileReturnPage!=="patientProfile" ? profileReturnPage : "patients"); }
+    }
   }
 }
 
@@ -6093,16 +6101,24 @@ const QUEUE_COL_STATUS = {Expected:"Confirmed", Arrived:"Arrived", "In Chair":"I
 const queueChipExpanded = new Set();
 const QUEUE_COL_COLOR = {Expected:"var(--grey)", Arrived:"#B8863B", "In Chair":"var(--green)", Completed:"var(--charcoal-2)"};
 
+// An appointment marked "Rescheduled" that was moved to a later day (its
+// date was changed on an earlier day) is an active booking on its new day.
+function apptRescheduledHere(a){
+  if(!a || a.status!=="Rescheduled" || !a.date) return false;
+  if(a.rescheduledFrom && a.rescheduledFrom.date && a.rescheduledFrom.date!==a.date) return true;
+  return !!(a.updatedAt && toDateKey(a.updatedAt) < a.date);
+}
+function apptIsActive(a){ return !["Cancelled","NoShow","No-Show","Reserved","Rescheduled"].includes(a.status) || apptRescheduledHere(a); }
 function buildQueueBoardHtml(todaysAppts){
   const buckets = {Expected:[], Arrived:[], "In Chair":[], Completed:[]};
   todaysAppts.forEach(a=>{
-    if(["Scheduled","Confirmed"].includes(a.status)) buckets.Expected.push(a);
+    if(["Scheduled","Confirmed"].includes(a.status) || apptRescheduledHere(a)) buckets.Expected.push(a);
     else if(a.status==="Arrived") buckets.Arrived.push(a);
     else if(a.status==="InChair") buckets["In Chair"].push(a);
     else if(a.status==="Completed") buckets.Completed.push(a);
   });
   const flowOpen = (()=>{ try{ return localStorage.getItem("htdFlowOpen")!=="0"; }catch(e){ return true; } })();
-  const total = todaysAppts.filter(a=> !["Cancelled","NoShow","Reserved","Rescheduled"].includes(a.status)).length;
+  const total = todaysAppts.filter(apptIsActive).length;
   return `
     <div class="flow-panel ${flowOpen?'open':''}" id="flowPanel">
     <div class="flow-head" id="flowHead">
@@ -7526,6 +7542,14 @@ function renderApptFormSheet(a, clinics, isEdit, doctors){
     });
     updated.videoConsult = !!(document.getElementById("apVideo") && document.getElementById("apVideo").checked);
     if(updated.videoConsult && !updated.meetLink) updated.meetLink = teleNewRoom();
+    // Rescheduling = moving the booking. Keep it as a normal "Scheduled"
+    // booking on its new date/time (so it shows in Today's Flow, reminders
+    // and counts that day) and remember where it moved from. The patient
+    // still gets the "rescheduled" message.
+    let waStatus = updated.status;
+    const moved = isEdit && a.date && (date!==a.date || startTime!==a.startTime);
+    if(moved) updated.rescheduledFrom = { date: a.date, time: a.startTime, at: nowIso() };
+    if(updated.status==="Rescheduled" && moved){ updated.status = "Scheduled"; waStatus = "Rescheduled"; }
     await dbPut("appointments", updated);
     if(patient && updated.doctor && patient.treatingDoctor!==updated.doctor){
       patient.treatingDoctor = updated.doctor;
@@ -7537,7 +7561,7 @@ function renderApptFormSheet(a, clinics, isEdit, doctors){
     if(currentPage==="home") renderHome();
     else if(currentPage==="appointments"){ apptSelectedDate = fromDateKey(date); renderAppointments(); }
     if(sendWhatsapp && patient){
-      sendAppointmentWhatsApp(updated, patient);
+      sendAppointmentWhatsApp(waStatus!==updated.status ? Object.assign({}, updated, {status: waStatus}) : updated, patient);
     }
     if(updated.videoConsult && patient && !["Cancelled","Completed"].includes(updated.status) && (!a.videoConsult || !isEdit)) setTimeout(()=> teleSendLink(updated, patient), sendWhatsapp? 1200 : 0);
     if(currentPage==="tele") renderTele();
@@ -20043,7 +20067,7 @@ function renderPlanFormSheet(plan, clinics, isEdit, patient, doctors){
         const idx = parseInt(el.dataset.addTooth);
         openToothPicker(planItemsDraft[idx].tooth, (value, count, multiply)=>{
           planItemsDraft[idx].tooth = value;
-          if(multiply && count>1) planItemsDraft[idx].qty = count;
+          if(multiply && count>=1) planItemsDraft[idx].qty = count;
           renderPlanItems();
           updateTotalsDisplay();
         });
@@ -28396,7 +28420,7 @@ let homeHeroTimer = null;
 function startHomeHero(todayAppts, settings){
   if(homeHeroTimer){ clearInterval(homeHeroTimer); homeHeroTimer = null; }
   renderAutoRemStatus().catch(()=>{});
-  const appts = (todayAppts||[]).filter(a=> !["Cancelled","NoShow","Reserved","Rescheduled"].includes(a.status)).slice().sort((a,b)=> (a.startTime||"").localeCompare(b.startTime||""));
+  const appts = (todayAppts||[]).filter(apptIsActive).slice().sort((a,b)=> (a.startTime||"").localeCompare(b.startTime||""));
   const done = appts.filter(a=>a.status==="Completed").length;
   const arrived = appts.filter(a=>a.status==="Arrived").length, inChair = appts.filter(a=>a.status==="InChair").length;
   const docName = (settings && settings.doctorName) ? settings.doctorName.replace(/^dr\.?\s*/i,"") : "";
@@ -28421,7 +28445,7 @@ function startHomeHero(todayAppts, settings){
     g.textContent = part + (docName? ", Dr. "+docName : "") + " 👋";
     const ck = document.getElementById("hhClock"); if(ck) ck.textContent = now.toLocaleTimeString(undefined,{hour:'2-digit', minute:'2-digit'});
     const nowHM = String(h).padStart(2,"0")+":"+String(now.getMinutes()).padStart(2,"0");
-    const next = appts.find(a=> ["Scheduled","Confirmed"].includes(a.status) && (a.startTime||"")>=nowHM) || appts.find(a=> ["Scheduled","Confirmed"].includes(a.status));
+    const next = appts.find(a=> (["Scheduled","Confirmed"].includes(a.status) || apptRescheduledHere(a)) && (a.startTime||"")>=nowHM) || appts.find(a=> (["Scheduled","Confirmed"].includes(a.status) || apptRescheduledHere(a)));
     const nx = document.getElementById("hhNext");
     if(nx){
       if(next){
@@ -29332,7 +29356,7 @@ async function openNewTreatmentSheet(patient, tabBody, patientId, prefill, templ
       openToothPicker(blk.dataset.tooth, (value, count, multiply)=>{
         blk.dataset.tooth = value || "";
         blk.querySelector(".nt-tooth-display").textContent = value || "Tap Add Tooth to select";
-        if(multiply && count>1){ blk.querySelector(".nt-qty").value = count; refreshBlocks(); }
+        if(multiply && count>=1){ blk.querySelector(".nt-qty").value = count; refreshBlocks(); }
       });
     };
     blk.querySelector(".nt-remove").onclick = ()=>{
@@ -29710,6 +29734,7 @@ async function openEditTreatmentItemSheet(planId, itemId, patient, tabBody, pati
       </div>
     </div>
     <div class="field"><label>Performed By (Doctor)</label>${doctorSelectHtml("etiPerformedBy", item.performedBy||plan.doctor||"", doctors)}</div>
+    <div id="etiTotal" style="background:var(--off-white);border-radius:10px;padding:10px 12px;margin:2px 0 12px;font-size:13.5px;"></div>
     <div class="field"><label>Notes</label><textarea id="etiNotes" rows="2" placeholder="Optional — what was done, observations, etc.">${escapeHtml(item.notes)}</textarea></div>
     <button class="btn btn-primary btn-block" id="btnSaveEditedItem" style="margin-top:8px;">Save Changes</button>
   `);
@@ -29717,11 +29742,27 @@ async function openEditTreatmentItemSheet(planId, itemId, patient, tabBody, pati
   wireDoctorSelect("etiPerformedBy");
   wireTreatmentPresetAutofill(document.getElementById("etiTreatment"), document.getElementById("etiFee"));
   let etiToothValue = item.tooth || "";
+  const etiCur = await finCurrency();
+  const etiToothCount = (v)=>{ try{ const t = parseToothFieldValue(v||""); return t.fullMouth ? 0 : t.selected.size; }catch(e){ return 0; } };
+  const etiNet = (it)=>{ const g = (Number(it.fee)||0)*(Number(it.qty)||1); const d = it.discountType==="flat" ? Math.min(g, Number(it.discount)||0) : g*((Number(it.discount)||0)/100); return { gross:g, disc:d, net:g-d }; };
+  const oldNet = etiNet(item).net;
+  const drawTotal = ()=>{
+    const v = { fee: parseFloat(document.getElementById("etiFee").value)||0, qty: parseFloat(document.getElementById("etiQty").value)||1, discount: parseFloat(document.getElementById("etiDiscount").value)||0, discountType: document.getElementById("etiDiscountType").value };
+    const t = etiNet(v);
+    document.getElementById("etiTotal").innerHTML = `${finMoney(v.fee,etiCur)} × ${v.qty} = <b>${finMoney(t.gross,etiCur)}</b>${t.disc? ` − discount ${finMoney(t.disc,etiCur)}`:""} → <b>Total ${finMoney(t.net,etiCur)}</b>${Math.abs(t.net-oldNet)>0.009? ` <span style="color:var(--grey);">(was ${finMoney(oldNet,etiCur)})</span>`:""}`;
+  };
+  ["etiQty","etiFee","etiDiscount","etiDiscountType"].forEach(id=>{ const el = document.getElementById(id); el.addEventListener("input", drawTotal); el.addEventListener("change", drawTotal); });
+  drawTotal();
   document.getElementById("btnEtiAddTooth").onclick = ()=>{
+    const prevCount = etiToothCount(etiToothValue);
+    const wasMultiplied = prevCount>1 && (parseFloat(document.getElementById("etiQty").value)||1)===prevCount;
     openToothPicker(etiToothValue, (value, count, multiply)=>{
       etiToothValue = value;
       document.getElementById("etiToothDisplay").textContent = value || "Tap Add Tooth to select";
-      if(multiply && count>1) document.getElementById("etiQty").value = count;
+      // Cost follows the number of teeth: multiply on, or it was already
+      // charged per tooth before this change.
+      if(count>=1 && (multiply || wasMultiplied)) document.getElementById("etiQty").value = count;
+      drawTotal();
     });
   };
   document.getElementById("btnSaveEditedItem").onclick = async ()=>{
@@ -29741,9 +29782,43 @@ async function openEditTreatmentItemSheet(planId, itemId, patient, tabBody, pati
     plan.updatedAt = nowIso();
     await dbPut("treatmentPlans", plan);
     logActivity("Edited a treatment for "+patient.name, {patientId: patient.id});
-    showToast("Treatment updated");
+    const invNote = await syncInvoiceLineForEditedTreatment(item, oldNet, patient, etiCur);
+    showToast("Treatment updated"+(invNote? " — "+invNote : ""));
     goBack();
   };
+}
+
+// When a treatment's teeth / qty / fee / discount change after it was billed,
+// update its line on the invoice too (only when that line billed the whole
+// treatment — a part-billed treatment is left for staff to adjust).
+async function syncInvoiceLineForEditedTreatment(item, oldNet, patient, cur){
+  try{
+    const g = (Number(item.fee)||0)*(Number(item.qty)||1);
+    const newNet = g - (item.discountType==="flat" ? Math.min(g, Number(item.discount)||0) : g*((Number(item.discount)||0)/100));
+    const invs = (await dbGetAll("invoices")).filter(inv=> inv.patientId===patient.id && !inv.cancelled && inv.status!=="Cancelled" && (inv.items||[]).some(it=> it.sourceItemId===item.id));
+    if(!invs.length) return "";
+    if(invs.length>1) return "it's billed on more than one invoice, so check those invoices";
+    const inv = invs[0];
+    const lines = inv.items.filter(it=> it.sourceItemId===item.id);
+    const billed = lines.reduce((sum,it)=>{ const lg = (Number(it.unitPrice)||0)*(Number(it.qty)||1); return sum + lg - (it.discountType==="flat" ? Math.min(lg, Number(it.discount)||0) : lg*((Number(it.discount)||0)/100)); }, 0);
+    const desc = (item.treatment||"Treatment")+(item.tooth?" (Tooth "+item.tooth+")":"");
+    const sameCost = Math.abs(billed-newNet) < 0.01;
+    if(!sameCost && (lines.length>1 || Math.abs(billed-oldNet) > 0.01)) return "invoice "+(inv.invoiceNumber||"")+" was only part-billed, so update it there";
+    const fq = Number(item.qty)||1, ff = Number(item.fee)||0;
+    const fresh = { qty: fq, unitPrice: ff, discount: Math.round((ff*fq - newNet)*100)/100, discountType: "flat" };
+    const old = lines[0];
+    const replaced = Object.assign({}, old, { description: desc, qty: fresh.qty, unitPrice: fresh.unitPrice, discount: fresh.discount, discountType: fresh.discountType });
+    const changed = JSON.stringify([old.description,old.qty,old.unitPrice,old.discount,old.discountType]) !== JSON.stringify([replaced.description,replaced.qty,replaced.unitPrice,replaced.discount,replaced.discountType]);
+    if(!changed) return "";
+    inv.items = inv.items.map(it=> it===old ? replaced : it);
+    const t = computeInvoiceTotals(inv.items, inv.taxPercent, cur);
+    inv.totalGross = t.gross; inv.totalDiscount = t.discount; inv.totalTax = t.tax; inv.totalNet = t.net;
+    inv.balance = t.net - (Number(inv.amountPaid)||0);
+    inv.updatedAt = nowIso();
+    await dbPut("invoices", inv);
+    logActivity("Updated invoice "+(inv.invoiceNumber||"")+" after editing a treatment for "+patient.name, {patientId: patient.id});
+    return "invoice "+(inv.invoiceNumber||"")+" updated to "+finMoney(t.net, cur);
+  }catch(e){ console.warn("[invoice sync]", e); return ""; }
 }
 
 async function openEditSittingSheet(planId, itemId, sittingId, patient, tabBody, patientId){
@@ -30175,10 +30250,12 @@ async function openRxPharmacyBillPicker(rx, patient, tabBody, patientId){
       ? Object.assign(phDraftLine(r.prod, "tablet", r.qty), { price: r.price, qty: r.qty })
       : { productId:"", name: (r.it.drugName||"")+(r.it.strength? " "+r.it.strength : ""), mrp: r.price, discount:0, price: r.price, qty: r.qty, unitType:"unit", packSize:1, stockAvail: 999999 });
     pharmacySaleReturnPatientId = patientId || patient.id;
+    pharmacySaleDoctorPrefill = rx.doctor || patient.treatingDoctor || "";
     renderPharmacySaleFormSheet(cur, null);
   };
 }
 let pharmacySaleReturnPatientId = null;
+let pharmacySaleDoctorPrefill = "";
 
 let rxItemsDraft = [];
 const RX_FORMS = ["Tablet","Capsule","Syrup","Gel","Mouthwash","Injection","Ointment","Toothpaste","Toothbrush","Interdental Aids","Oral Cream","Gum Paint","Powder","Other"];
@@ -32084,6 +32161,63 @@ async function openQuickOpdForm(patient){
   const medPresets = await dbGetAll("medicinePresets");
   const goBack = ()=> renderPatientProfileSheet(patient.id);
 
+  // Pending from earlier visits: treatments started/accepted but not
+  // completed, and invoices with money still due. Staff can complete a
+  // treatment, add today's notes to it, and take the pending payment here.
+  const QOPD_PENDING_STATUSES = ["Started","Accepted","Partially Accepted"];
+  const qopdPlans = (await dbGetAll("treatmentPlans")).filter(pl=> pl.patientId===patient.id);
+  const pendingTx = [];
+  qopdPlans.forEach(pl=> (pl.items||[]).forEach(it=>{ if(QOPD_PENDING_STATUSES.includes(it.status)) pendingTx.push({ plan: pl, item: it }); }));
+  pendingTx.sort((a,b)=> new Date(a.item.treatmentDate||a.plan.createdDate||0) - new Date(b.item.treatmentDate||b.plan.createdDate||0));
+  const pendingInv = (await dbGetAll("invoices")).filter(inv=> inv.patientId===patient.id && !inv.cancelled && inv.status!=="Cancelled" && ((Number(inv.totalNet)||0)-(Number(inv.amountPaid)||0))>0.004)
+    .sort((a,b)=> new Date(a.date||0)-new Date(b.date||0));
+  const pendNet = (it)=>{ const g = (Number(it.fee)||0)*(Number(it.qty)||1); return g - (it.discountType==="flat" ? Math.min(g, Number(it.discount)||0) : g*((Number(it.discount)||0)/100)); };
+  const invBal = (inv)=> (Number(inv.totalNet)||0)-(Number(inv.amountPaid)||0);
+  const pendingHtml = (!pendingTx.length && !pendingInv.length) ? "" : `
+    <div class="qopd-section qopd-open" data-qopdsection="0" style="border-color:#E8D2AC;">
+      <div class="qopd-section-header" data-qopdtoggle="0">
+        <div class="qopd-icon-circle" style="background:#FDF3E3;color:#B8863B;">${icon('bell',18)}</div>
+        <div class="qopd-section-titlewrap">
+          <div class="qopd-section-step">From earlier visits</div>
+          <div class="qopd-section-name">Pending — ${[pendingTx.length? pendingTx.length+" treatment"+(pendingTx.length>1?"s":"") : "", pendingInv.length? finMoney(pendingInv.reduce((a,i)=>a+invBal(i),0),cur)+" due" : ""].filter(Boolean).join(" · ")}</div>
+        </div>
+        <div class="qopd-filled-dot"></div>
+        <div class="qopd-chevron">${icon('chevron',18)}</div>
+      </div>
+      <div class="qopd-section-body">
+        ${pendingTx.length? `<div class="section-title" style="margin-top:0;">Pending Treatments</div>
+        ${pendingTx.map((p,i)=>`<div class="note-card" style="margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;">
+            <div><b>${escapeHtml(p.item.treatment||"Treatment")}</b>${p.item.tooth? ` <span style="color:var(--grey);">· Tooth ${escapeHtml(p.item.tooth)}</span>`:""}
+              <div style="font-size:12px;color:var(--grey);margin-top:2px;">${escapeHtml(p.item.status)} · ${new Date(p.item.treatmentDate||p.plan.createdDate||p.plan.createdAt||Date.now()).toLocaleDateString()}${p.item.performedBy||p.plan.doctor? " · Dr. "+escapeHtml(p.item.performedBy||p.plan.doctor):""} · ${finMoney(pendNet(p.item),cur)}${(p.item.sittings||[]).length? " · "+p.item.sittings.length+" note"+(p.item.sittings.length>1?"s":""):""}</div>
+            </div>
+          </div>
+          <div class="field" style="margin:8px 0 6px;"><textarea data-qopdpendnote="${i}" rows="2" placeholder="Treatment notes for today's sitting (optional)"></textarea></div>
+          <label class="ai-crs-check" style="margin:0;"><input type="checkbox" data-qopdpenddone="${i}"> Mark this treatment as Completed</label>
+        </div>`).join("")}` : ""}
+        ${pendingInv.length? `<div class="section-title" style="${pendingTx.length?"":"margin-top:0;"}">Pending Payments</div>
+        <div class="list-card" style="margin-bottom:10px;">${pendingInv.map((inv,i)=>`<div class="clinic-row" style="gap:10px;">
+          <label style="display:flex;align-items:center;gap:10px;cursor:pointer;flex:1;min-width:0;">
+            <input type="checkbox" data-qopdpaychk="${i}" style="width:18px;height:18px;flex-shrink:0;">
+            <div><div class="name">${escapeHtml(inv.invoiceNumber||"Invoice")}</div><div class="addr">${new Date(inv.date||Date.now()).toLocaleDateString()} · Total ${finMoney(inv.totalNet||0,cur)} · Paid ${finMoney(inv.amountPaid||0,cur)} · <b style="color:var(--red);">Due ${finMoney(invBal(inv),cur)}</b></div></div>
+          </label>
+          <input type="number" min="0" step="0.01" data-qopdpayamt="${i}" value="${invBal(inv).toFixed(2)}" disabled style="width:100px;text-align:right;">
+        </div>`).join("")}</div>
+        <div class="field-row">
+          <div class="field"><label>Payment Mode (pending)</label><select id="qopdPendMode">${FIN_PAYMENT_MODES.map(m=>`<option value="${m}">${m}</option>`).join("")}</select></div>
+          <div class="field"><label>Receiving now</label><div class="kiosk-select-display" id="qopdPendTotal">${finMoney(0,cur)}</div></div>
+        </div>` : ""}
+        <p style="font-size:12px;color:var(--grey);margin:0;">Saved together with this Quick OPD entry. You can save just these, with nothing else filled in.</p>
+      </div>
+    </div>`;
+  function readPendingActions(){
+    const tx = pendingTx.map((p,i)=>({ p, note: (document.querySelector(`[data-qopdpendnote="${i}"]`)||{}).value||"", done: !!(document.querySelector(`[data-qopdpenddone="${i}"]`)||{}).checked }))
+      .map(x=> Object.assign(x, {note: x.note.trim()})).filter(x=> x.note || x.done);
+    const pays = pendingInv.map((inv,i)=>({ inv, on: !!(document.querySelector(`[data-qopdpaychk="${i}"]`)||{}).checked, amount: parseFloat((document.querySelector(`[data-qopdpayamt="${i}"]`)||{}).value)||0 }))
+      .filter(x=> x.on && x.amount>0).map(x=> Object.assign(x, {amount: Math.min(x.amount, invBal(x.inv))})).filter(x=> x.amount>0);
+    return { tx, pays };
+  }
+
   let qopdRows = [{ treatment:"", tooth:"", toothCount:0, toothMultiply:false, fee:0 }];
   let qopdRx = [];
 
@@ -32230,6 +32364,7 @@ async function openQuickOpdForm(patient){
   renderFormAsPage(`
     <h2>Quick OPD — ${escapeHtml(patient.name)}</h2>
     <p style="margin-bottom:14px;">One form for the whole visit. Tap a step to open it — fill in only what applies, and each one files itself into its normal place automatically when you save.</p>
+    ${pendingHtml}
 
     <div class="qopd-quickstart">
       <div class="field-row">
@@ -32263,8 +32398,12 @@ async function openQuickOpdForm(patient){
           <div class="chip-wrap" id="qopdCcChips"></div>
           <textarea id="qopdChiefComplaint" rows="2" placeholder="Tap a common complaint above, or type your own..."></textarea>
         </div>
+        ${examQuickTeethHtml()}
         <div class="field"><label>Observations</label><textarea id="qopdObservations" rows="3"></textarea></div>
-        <div class="field"><label>Diagnosis</label><textarea id="qopdDiagnosis" rows="2"></textarea></div>
+        <div class="field">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;"><label style="margin:0;">Diagnosis</label>${aiBtnHtml("btnQopdAiDx","AI Diagnosis","margin:0;padding:6px 12px;font-size:12.5px;")}</div>
+          <textarea id="qopdDiagnosis" rows="2"></textarea>
+        </div>
       </div>
     </div>
 
@@ -32365,6 +32504,7 @@ async function openQuickOpdForm(patient){
   });
   function refreshFilledStatus(){
     const checks = {
+      0: ()=>{ const a = readPendingActions(); return a.tx.length || a.pays.length; },
       1: ()=> document.getElementById("qopdChiefComplaint").value.trim() || document.getElementById("qopdObservations").value.trim() || document.getElementById("qopdDiagnosis").value.trim(),
       2: ()=> document.getElementById("qopdTreatmentAdvised").value.trim(),
       3: ()=> qopdRows.some(r=> r.treatment.trim() && rowGross(r)>0),
@@ -32384,6 +32524,24 @@ async function openQuickOpdForm(patient){
   renderRxRows();
   wireCommaAutosuggest(document.getElementById("qopdObservations"), obsPresets);
   wireCommaAutosuggest(document.getElementById("qopdDiagnosis"), diagPresets);
+  const qopdQuickTeeth = wireExamQuickTeeth({ toothFindings: [] }, "qopdObservations");
+  document.querySelectorAll("#qtxToothChips [data-qtxf], #qtxGenChips [data-qtxg], #qtxList").forEach(el=> el.addEventListener("click", ()=> setTimeout(refreshFilledStatus, 0)));
+  document.getElementById("btnQopdAiDx").onclick = ()=> openExamAiDiagnosisSheet(patient, ()=>({
+    chiefComplaint: document.getElementById("qopdChiefComplaint").value.trim(),
+    observations: document.getElementById("qopdObservations").value.trim(),
+    toothFindings: qopdQuickTeeth.get(),
+    investigations: document.getElementById("qopdInvestigations").value.trim(),
+    notes: ""
+  }), { diagnosis:"qopdDiagnosis", investigations:"qopdInvestigations" });
+  function refreshPendingTotal(){
+    const el = document.getElementById("qopdPendTotal"); if(!el) return;
+    el.textContent = finMoney(readPendingActions().pays.reduce((a,x)=>a+x.amount,0), cur);
+  }
+  document.querySelectorAll("[data-qopdpaychk]").forEach(cb=> cb.addEventListener("change", ()=>{
+    const amt = document.querySelector(`[data-qopdpayamt="${cb.dataset.qopdpaychk}"]`); if(amt) amt.disabled = !cb.checked;
+    refreshPendingTotal();
+  }));
+  document.querySelectorAll("[data-qopdpayamt]").forEach(el=> el.addEventListener("input", refreshPendingTotal));
 
   await wireChiefComplaintChips("qopdCcChips", "qopdChiefComplaint");
   document.getElementById("btnQopdAiNotes").onclick = ()=> openAiNotesSheet(patient, {chiefComplaint:"qopdChiefComplaint", observations:"qopdObservations", diagnosis:"qopdDiagnosis", investigations:"qopdInvestigations", treatmentAdvised:"qopdTreatmentAdvised"}, "qopdObservations");
@@ -32473,20 +32631,57 @@ async function openQuickOpdForm(patient){
 
     const validTreatmentRows = qopdRows.filter(r=> r.treatment.trim() && rowGross(r)>0);
     const validRxRows = qopdRx.filter(m=> m.drugName && m.drugName.trim());
+    const pendingActs = readPendingActions();
+    const toothFindings = qopdQuickTeeth.get();
 
-    if(!chiefComplaint && !observations && !diagnosis && !treatmentAdvised && !validTreatmentRows.length && !validRxRows.length && !investigations && !followUpDateVal){
+    if(!chiefComplaint && !observations && !diagnosis && !treatmentAdvised && !validTreatmentRows.length && !validRxRows.length && !investigations && !followUpDateVal && !pendingActs.tx.length && !pendingActs.pays.length && !toothFindings.length){
       showToast("Nothing to save — fill in at least one section");
       return null;
     }
 
     const createdParts = [];
     let billing = null;
+    const pendingDone = { tx: [], pays: [] };
 
-    if(chiefComplaint || observations || diagnosis || treatmentAdvised || investigations){
+    // Pending treatments from earlier visits: today's notes + completion.
+    if(pendingActs.tx.length){
+      const touched = new Map();
+      pendingActs.tx.forEach(({p, note, done})=>{
+        const pl = touched.get(p.plan.id) || p.plan; touched.set(pl.id, pl);
+        const it = (pl.items||[]).find(x=> x.id===p.item.id); if(!it) return;
+        if(note){ it.sittings = it.sittings || []; it.sittings.push({ id: uid("sitting"), date: toDateKey(new Date()), note, doctor, createdAt: nowTs }); }
+        if(done){ it.status = "Completed"; it.completedAt = nowTs; if(!it.performedBy && doctor) it.performedBy = doctor; }
+        pendingDone.tx.push({ treatment: it.treatment, tooth: it.tooth, note, done });
+      });
+      for(const pl of touched.values()){ pl.updatedAt = nowTs; await dbPut("treatmentPlans", pl); }
+      const nDone = pendingDone.tx.filter(x=>x.done).length, nNotes = pendingDone.tx.filter(x=>x.note).length;
+      if(nDone) createdParts.push(nDone+" pending treatment"+(nDone>1?"s":"")+" completed");
+      if(nNotes) createdParts.push("Treatment notes");
+    }
+    // Pending invoice payments: one receipt per invoice.
+    if(pendingActs.pays.length){
+      const pmode = (document.getElementById("qopdPendMode")||{}).value || "Cash";
+      for(const {inv, amount} of pendingActs.pays){
+        const receiptNumber = await nextReceiptNumber(inv.id);
+        const payment = { id: uid("pmt"), patientId: patient.id, invoiceId: inv.id, receiptNumber, amount, mode: pmode, notes: "Pending payment — Quick OPD", date: nowTs, quickOpd: true,
+          clinicId: inv.clinicId || currentUserRestrictedClinicId || patient.preferredClinicId || "" };
+        await dbAdd("payments", payment);
+        await syncPaymentToIncomeTransaction(payment, patient);
+        inv.amountPaid = (Number(inv.amountPaid)||0) + amount;
+        inv.balance = (Number(inv.totalNet)||0) - inv.amountPaid;
+        inv.updatedAt = nowTs;
+        await dbPut("invoices", inv);
+        pendingDone.pays.push({ invoiceNumber: inv.invoiceNumber, amount, mode: pmode, receiptNumber, balance: inv.balance });
+      }
+      createdParts.push("Pending payment "+finMoney(pendingDone.pays.reduce((a,x)=>a+x.amount,0), cur));
+    }
+
+    if(chiefComplaint || observations || diagnosis || treatmentAdvised || investigations || toothFindings.length){
       await dbAdd("examinations", {
         id: uid("exam"), patientId: patient.id, date: nowTs, doctor,
         chiefComplaint: chiefComplaint || "—",
         observations, diagnosis, investigations, treatmentAdvised, notes:"",
+        toothFindings,
         clinicId: currentUserRestrictedClinicId || patient.preferredClinicId || ""
       });
       createdParts.push("Examination");
@@ -32565,7 +32760,7 @@ async function openQuickOpdForm(patient){
     return {
       createdParts, doctor, clinicId,
       chiefComplaint, observations, diagnosis, treatmentAdvised, investigations, followUpDateVal, advice,
-      validTreatmentRows, validRxRows, billing
+      validTreatmentRows, validRxRows, billing, pendingDone
     };
   }
 
@@ -32613,6 +32808,14 @@ async function printQuickOpdSummary(patient, clinic, r){
       ${treatmentCostTableHtml(costRows, { cur, overall: b.discountAmt, showDate:false, showStatus:false })}
       ${paidHtml}
     `);
+  }
+
+  const pd = r.pendingDone;
+  if(pd && (pd.tx.length || pd.pays.length)){
+    let html = "";
+    if(pd.tx.length) html += `<table><thead><tr><th>Earlier treatment</th><th>Today</th></tr></thead><tbody>${pd.tx.map(x=>`<tr><td>${escapeHtml(x.treatment||"Treatment")}${x.tooth? " (Tooth "+escapeHtml(x.tooth)+")":""}</td><td>${[x.done? "<b>Completed</b>":"", x.note? escapeHtml(x.note):""].filter(Boolean).join(" — ")}</td></tr>`).join("")}</tbody></table>`;
+    if(pd.pays.length) html += `<table style="margin-top:8px;"><thead><tr><th>Invoice</th><th>Receipt</th><th>Mode</th><th style="text-align:right;">Received</th><th style="text-align:right;">Balance</th></tr></thead><tbody>${pd.pays.map(x=>`<tr><td>${escapeHtml(x.invoiceNumber||"")}</td><td>${escapeHtml(x.receiptNumber||"")}</td><td>${escapeHtml(x.mode||"")}</td><td style="text-align:right;">${finMoney(x.amount,cur)}</td><td style="text-align:right;">${finMoney(Math.max(0,x.balance||0),cur)}</td></tr>`).join("")}</tbody></table>`;
+    sections.push(`<h3>Pending From Earlier Visits</h3>${html}`);
   }
 
   if(r.validRxRows.length){
@@ -35429,8 +35632,11 @@ async function openPharmacySaleForm(existingSale){
   renderPharmacySaleFormSheet(cur, existingSale);
 }
 
-function renderPharmacySaleFormSheet(cur, existingSale){
+async function renderPharmacySaleFormSheet(cur, existingSale){
   const isEdit = !!existingSale;
+  const doctors = await dbGetAll("users");
+  const docPrefill = existingSale ? (existingSale.doctor||"") : (pharmacySaleDoctorPrefill || "");
+  pharmacySaleDoctorPrefill = "";
   openSheet(`
     <button class="sheet-close" onclick="closeSheetOrReturn()">${icon('close',18)}</button>
     <h2>${isEdit? "Edit Bill "+escapeHtml(existingSale.billNumber||"") : "Dispense / New Bill"}</h2>
@@ -35439,6 +35645,7 @@ function renderPharmacySaleFormSheet(cur, existingSale){
       <input id="psPatientSearch" placeholder="Search patient by name or mobile..." value="${pharmacySalePatient? escapeAttr(pharmacySalePatient.name):''}" autocomplete="off">
       <div id="psPatientResults"></div>
     </div>
+    <div class="field"><label>Doctor <span style="color:var(--grey);font-weight:400;">(prints in the signature)</span></label>${doctorSelectHtml("psDoctor", docPrefill, doctors)}</div>
     <div class="section-title" style="margin-top:6px;">Products</div>
     <div class="field">
       <input id="psProductSearch" placeholder="Search product to add..." autocomplete="off">
@@ -35470,6 +35677,13 @@ function renderPharmacySaleFormSheet(cur, existingSale){
           pharmacySalePatient = matches.find(x=>x.id===el.dataset.pid);
           pInput.value = el.dataset.pname;
           pResults.innerHTML = "";
+          // Doctor not chosen yet: use the patient's treating doctor.
+          const dsel = document.getElementById("psDoctor");
+          const tdoc = pharmacySalePatient && pharmacySalePatient.treatingDoctor;
+          if(dsel && !dsel.value && tdoc){
+            if([...dsel.options].some(o=>o.value===tdoc)) dsel.value = tdoc;
+            else { dsel.value = "__custom__"; const c = document.getElementById("psDoctorCustom"); if(c){ c.value = tdoc; c.style.display = "block"; } }
+          }
         };
       });
     }, 220);
@@ -35500,6 +35714,7 @@ function renderPharmacySaleFormSheet(cur, existingSale){
     }, 220);
   });
 
+  wireDoctorSelect("psDoctor");
   renderPharmacySaleItems(cur);
   document.getElementById("btnSaveSale").onclick = ()=> savePharmacySale(cur, false);
   document.getElementById("btnSaveSaleAndPrint").onclick = ()=> savePharmacySale(cur, true);
@@ -35571,6 +35786,7 @@ async function savePharmacySale(cur, shouldPrint){
     items: pharmacySaleItemsDraft.map(it=>({productId:it.productId, name:it.name, mrp:it.mrp, discount:it.discount, price:it.price, qty:it.qty, unitType: it.unitType||"unit", packSize: Number(it.packSize)||1, lineTotal: it.price*it.qty})),
     totalAmount,
     mode: document.getElementById("psMode").value,
+    doctor: getDoctorSelectValue("psDoctor") || "",
     notes: document.getElementById("psNotes").value.trim()
   };
   if(isEdit){
@@ -35621,7 +35837,8 @@ async function printPharmacyBill(sale, cur){
   }
   if(!clinic && selectedClinicId && selectedClinicId!=="ALL") clinic = clinics.find(c=>c.id===selectedClinicId);
   if(!clinic) clinic = clinics[0];
-  printDocument({ title:"Pharmacy Bill", patient: patient || (sale.patientId? {name:sale.patientName} : {name:"Walk-in Customer"}), clinic, docNumber: sale.billNumber, docDate: new Date(sale.date).toLocaleDateString(), bodyHtml });
+  printDocument({ title:"Pharmacy Bill", patient: patient || (sale.patientId? {name:sale.patientName} : {name:"Walk-in Customer"}), clinic, docNumber: sale.billNumber, docDate: new Date(sale.date).toLocaleDateString(), bodyHtml,
+    ...(sale.doctor ? { signHtml: await buildSignBlock(sale.doctor) } : {}) });
 }
 // ---------------------------------------------------------
 // Sheet helpers
