@@ -2247,6 +2247,7 @@
       <div class="nav-item" data-page="pharmacy"><span class="ico" data-icon="pill"></span><span class="lbl"> Pharmacy</span></div>
       <div class="nav-item" data-page="labcases"><span class="ico" data-icon="flask"></span><span class="lbl"> Lab Cases</span></div>
       <div class="nav-item" data-page="maintenance"><span class="ico" data-icon="wrench"></span><span class="lbl"> Maintenance</span></div>
+      <div class="nav-item" data-page="documents"><span class="ico" data-icon="folder"></span><span class="lbl"> Documents</span></div>
       <div class="nav-item" data-page="insurance"><span class="ico" data-icon="shield"></span><span class="lbl"> Insurance</span></div>
       <div class="nav-item" data-page="tele"><span class="ico" data-icon="camera"></span><span class="lbl"> Tele-Consult</span></div>
       <div class="nav-item" data-page="imaging"><span class="ico" data-icon="tooth"></span><span class="lbl"> Imaging</span></div>
@@ -2416,6 +2417,7 @@ const STORE_DEFS = [
   {name:"trash", keyPath:"id"},
   {name:"drafts", keyPath:"id"},
   {name:"maintenanceRecords", keyPath:"id", indexes:[["date","date"],["clinicId","clinicId"]]},
+  {name:"clinicDocuments", keyPath:"id"},
   {name:"rechargeableDevices", keyPath:"id"}
 ];
 
@@ -2776,7 +2778,7 @@ const TRASH_STORES = new Set([
   "labCases","alignerCases","bracesCases","orthoDiagnosisRecords","endoCases","implantCases","prosthoCases","prostheticCases",
   "perioCharts","oralSurgeryCases","oralMedRecords","pediatricRecords","aiCrsAssessments",
   "xrays","patientDocuments","prePostOpPhotos","photos","patientNotes","clinicalNotes","voiceNotes","consents","referrals",
-  "commitments","consultants","labs","clinics","pharmacyProducts","inventoryItems","clinicalTemplates","rxTemplates","consentTemplates","maintenanceRecords","rechargeableDevices"
+  "commitments","consultants","labs","clinics","pharmacyProducts","inventoryItems","clinicalTemplates","rxTemplates","consentTemplates","maintenanceRecords","rechargeableDevices","clinicDocuments"
 ]);
 const TRASH_TYPE_LABELS = {
   patients:"Patient", appointments:"Appointment", treatmentPlans:"Treatment", prescriptions:"Prescription", examinations:"Examination",
@@ -2788,7 +2790,7 @@ const TRASH_TYPE_LABELS = {
   photos:"Photo", patientNotes:"Note", clinicalNotes:"Clinical Note", voiceNotes:"Voice Note", consents:"Consent", referrals:"Referral",
   commitments:"Follow-up", consultants:"Consultant", labs:"Lab", clinics:"Clinic", pharmacyProducts:"Pharmacy Product",
   inventoryItems:"Inventory Item", clinicalTemplates:"Clinical Template", rxTemplates:"Rx Template", consentTemplates:"Consent Template",
-  maintenanceRecords:"Maintenance Entry", rechargeableDevices:"Rechargeable Equipment"
+  maintenanceRecords:"Maintenance Entry", rechargeableDevices:"Rechargeable Equipment", clinicDocuments:"Clinic Document"
 };
 function trashLabel(store, r, patientName){
   const pn = patientName || r.patientName || "";
@@ -2801,6 +2803,7 @@ function trashLabel(store, r, patientName){
     case "treatmentPlans": return pn+" · "+((r.items||[]).map(i=>i.treatment).filter(Boolean).join(", ")||"Treatment")+" · "+dt(r.createdDate);
     case "prescriptions": return pn+" · "+((r.items||[]).map(i=>i.drugName).filter(Boolean).join(", ")||"Prescription")+" · "+dt(r.date);
     case "rechargeableDevices": return [r.name, r.brand].filter(Boolean).join(" – ") || "Rechargeable Equipment";
+    case "clinicDocuments": return [r.title||r.category, r.personName].filter(Boolean).join(" · ") || "Clinic Document";
     case "maintenanceRecords": return [r.category, r.item, dt(r.date)].filter(Boolean).join(" · ") || "Maintenance Entry";
     case "labCases": return pn+" · "+(r.caseType||"")+(r.tooth? " (Tooth "+r.tooth+")":"")+" · "+(r.labName||"");
     default: return [pn, r.name||r.title||r.caseType||r.category||r.brand||r.chiefComplaint||r.treatment||"", dt(r.date||r.createdAt)].filter(Boolean).join(" · ") || "Record";
@@ -3253,6 +3256,7 @@ const PERMISSION_MODULES = [
   // On by default for every staff login (incl. existing ones); admin can
   // still switch it off per login in Manage Users.
   {key:"maintenance", label:"Maintenance Register", defaultOn:true},
+  {key:"documents", label:"Clinic Documents (certificates & licences)", defaultOn:true},
   {key:"htbuddy", label:"HT Buddy (WhatsApp chat)", defaultOn:true}
 ];
 // A staff login's effective access to a module, honouring defaultOn for
@@ -3319,6 +3323,7 @@ const PAGE_RENDERERS = {
   pharmacy: renderPharmacy,
   labcases: renderLabCases,
   maintenance: renderMaintenance,
+  documents: renderClinicDocuments,
   aiskills: renderAiSkills,
   crm: renderCrm,
   steril: renderSteril,
@@ -8981,6 +8986,249 @@ function maintViewAttachment(a){
     return;
   }
   window.open(a.data, "_blank", "noopener");
+}
+
+// =====================================================================
+// CLINIC DOCUMENTS — registrations, licences and certificates kept in one
+// place (CEA, AERB, bio-medical waste, HSVP, DCI, degrees…), with expiry
+// tracking and quick view / download / share / print. Files are saved
+// through dbPut, so photos/PDFs go to Cloud Storage automatically.
+// =====================================================================
+const CLINIC_DOC_CATEGORIES = [
+  "CEA Registration (Clinical Establishment)", "AERB Licence (X-ray / RVG / OPG)", "Bio-Medical Waste Authorisation / Agreement",
+  "HSVP / Commercial Building Certificate", "DCI / State Dental Council Registration", "Degree / Qualification Certificate",
+  "Fire NOC", "Pollution Control (HSPCB) Consent", "Trade Licence", "Shop & Establishment Registration", "GST Registration",
+  "PAN / Business Registration", "Professional Indemnity Insurance", "Clinic Insurance", "Lease / Rent Agreement",
+  "Equipment Warranty / AMC", "Staff Documents", "Other"
+];
+let clinicDocsFilter = "All", clinicDocsSearch = "";
+function clinicDocDaysLeft(d){ if(!d || !d.expiryDate) return null; return Math.round((fromDateKey(d.expiryDate) - fromDateKey(toDateKey(new Date())))/86400000); }
+function clinicDocExpiryPill(d){
+  const n = clinicDocDaysLeft(d);
+  if(n===null) return `<span class="status-pill" style="background:var(--grey-light);color:var(--charcoal-2);">No expiry</span>`;
+  if(n<0) return `<span class="status-pill inv-expired">Expired ${-n}d ago</span>`;
+  if(n<=60) return `<span class="status-pill" style="background:#FFF4E0;color:#92400e;">Renew in ${n}d</span>`;
+  return `<span class="status-pill" style="background:#E7F6EC;color:#166534;">Valid till ${new Date(d.expiryDate).toLocaleDateString()}</span>`;
+}
+async function clinicDocsLoad(){
+  let rows = await dbGetAll("clinicDocuments");
+  if(selectedClinicId && selectedClinicId!=="ALL") rows = rows.filter(r=> !r.clinicId || r.clinicId===selectedClinicId);
+  return rows;
+}
+async function renderClinicDocuments(){
+  const main = document.getElementById("main");
+  const [rows, clinics] = await Promise.all([clinicDocsLoad(), dbGetAll("clinics")]);
+  const cname = (id)=> id ? ((clinics.find(c=>c.id===id)||{}).name||"").replace('Healing Touch Dental – ','') : "All clinics";
+  const cats = ["All", ...CLINIC_DOC_CATEGORIES.filter(c=> rows.some(r=>r.category===c))];
+  if(!cats.includes(clinicDocsFilter)) clinicDocsFilter = "All";
+  const nq = normalizeStr(clinicDocsSearch);
+  const list = rows.filter(r=> (clinicDocsFilter==="All" || r.category===clinicDocsFilter) &&
+      (!nq || normalizeStr([r.title, r.category, r.personName, r.docNumber, r.issuedBy, r.notes].join(" ")).includes(nq)))
+    .sort((a,b)=> (a.category||"").localeCompare(b.category||"") || (a.title||"").localeCompare(b.title||""));
+  const expiring = rows.filter(r=>{ const n = clinicDocDaysLeft(r); return n!==null && n<=60; }).sort((a,b)=> clinicDocDaysLeft(a)-clinicDocDaysLeft(b));
+  main.innerHTML = `
+    <div class="page">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
+        <button class="icon-btn" id="cdBack" style="background:var(--off-white);color:var(--charcoal-2);transform:rotate(180deg);">${icon('chevron',16)}</button>
+        <h2 class="brand-serif" style="margin:0;font-size:19px;flex:1;">Clinic Documents</h2>
+        <button class="btn btn-primary btn-sm" id="cdAdd">${icon('plus',14)} Add Document</button>
+      </div>
+      <p style="margin:-6px 0 12px;font-size:13px;color:var(--grey);">Registrations, licences and certificates — CEA, AERB, bio-medical waste, HSVP, DCI, degrees and more. View, download, share or print any time.</p>
+      ${expiring.length? `<div class="warn-banner" style="margin-bottom:12px;"><b>${expiring.length} document${expiring.length>1?"s":""} expired or due for renewal within 60 days:</b> ${expiring.map(r=> escapeHtml(r.title||r.category)+" ("+(clinicDocDaysLeft(r)<0? "expired" : clinicDocDaysLeft(r)+"d")+")").join(", ")}</div>` : ""}
+      <div class="field" style="margin-bottom:10px;"><input id="cdSearch" placeholder="Search title, number, person…" value="${escapeAttr(clinicDocsSearch)}"></div>
+      <div class="filter-row" style="margin-bottom:10px;">${cats.map(c=>`<div class="filter-chip ${clinicDocsFilter===c?'active':''}" data-cdcat="${escapeAttr(c)}">${escapeHtml(c==="All"? "All ("+rows.length+")" : c.replace(/ \(.*\)$/,""))}</div>`).join("")}</div>
+      <div id="cdList">${list.length? `<div class="list-card">${list.map(r=>`
+        <div class="clinic-row" data-cdopen="${r.id}" style="cursor:pointer;gap:10px;align-items:flex-start;">
+          <span style="color:var(--green);margin-top:2px;">${icon('folder',20)}</span>
+          <div style="flex:1;min-width:0;">
+            <div class="name">${escapeHtml(r.title||r.category)} ${clinicDocExpiryPill(r)}</div>
+            <div class="addr">${[escapeHtml(r.category||""), r.personName? escapeHtml(r.personName):"", r.docNumber? "No. "+escapeHtml(r.docNumber):"", escapeHtml(cname(r.clinicId)), (r.files||[]).length+" file"+((r.files||[]).length===1?"":"s")].filter(Boolean).join(" · ")}</div>
+          </div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+            <button class="btn btn-outline btn-sm" data-cdview="${r.id}" ${(r.files||[]).length?"":"disabled"}>View</button>
+            <button class="btn btn-outline btn-sm" data-cdshare="${r.id}" ${(r.files||[]).length?"":"disabled"}>${icon('share',13)}</button>
+            <button class="btn btn-outline btn-sm" data-cdprint="${r.id}" ${(r.files||[]).length?"":"disabled"}>${icon('print',13)}</button>
+          </div>
+        </div>`).join("")}</div>`
+        : `<div class="empty-card">${rows.length? "No documents match." : "No documents yet. Tap <b>Add Document</b> to upload your CEA, AERB, bio-medical waste, HSVP, DCI certificates and degrees."}</div>`}</div>
+    </div>`;
+  document.getElementById("cdBack").onclick = ()=> goTo("more");
+  document.getElementById("cdAdd").onclick = ()=> openClinicDocForm(null);
+  const se = document.getElementById("cdSearch");
+  se.oninput = ()=>{ clinicDocsSearch = se.value; clearTimeout(se._t); se._t = setTimeout(async ()=>{ await renderClinicDocuments(); const n = document.getElementById("cdSearch"); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); };
+  main.querySelectorAll("[data-cdcat]").forEach(el=> el.onclick = ()=>{ clinicDocsFilter = el.dataset.cdcat; renderClinicDocuments(); });
+  const byId = (id)=> rows.find(r=>r.id===id);
+  main.querySelectorAll("[data-cdopen]").forEach(el=> el.onclick = ()=> openClinicDocForm(el.dataset.cdopen));
+  main.querySelectorAll("[data-cdview]").forEach(b=> b.onclick = (e)=>{ e.stopPropagation(); clinicDocViewFiles(byId(b.dataset.cdview)); });
+  main.querySelectorAll("[data-cdshare]").forEach(b=> b.onclick = (e)=>{ e.stopPropagation(); clinicDocShare(byId(b.dataset.cdshare)); });
+  main.querySelectorAll("[data-cdprint]").forEach(b=> b.onclick = (e)=>{ e.stopPropagation(); clinicDocPrint(byId(b.dataset.cdprint)); });
+}
+function clinicDocViewFiles(d){
+  const files = (d && d.files) || [];
+  if(!files.length){ showToast("No file attached"); return; }
+  if(files.length===1){ maintViewAttachment(files[0]); return; }
+  openSheet(`<button class="sheet-close" onclick="closeSheet()">${icon('close',18)}</button><h2>${escapeHtml(d.title||d.category)}</h2>
+    <div class="list-card">${files.map((f,i)=>`<div class="clinic-row"><div class="name">${escapeHtml(f.name||"File "+(i+1))}</div><button class="btn btn-outline btn-sm" data-cdf="${i}">View</button></div>`).join("")}</div>`);
+  document.querySelectorAll("[data-cdf]").forEach(b=> b.onclick = ()=> maintViewAttachment(files[Number(b.dataset.cdf)]));
+}
+async function clinicDocFileBlob(f){
+  const r = await fetch(f.data);
+  if(!r.ok) throw new Error("download failed");
+  return await r.blob();
+}
+function clinicDocFileName(d, f, i){
+  const base = (f.name || (d.title||d.category||"document")).replace(/[\\/:*?"<>|]+/g," ").trim();
+  if(/\.[a-z0-9]{2,5}$/i.test(base)) return base;
+  return base + (((f.type||"").includes("pdf"))? ".pdf" : ".jpg");
+}
+async function clinicDocDownload(d){
+  for(const [i,f] of (d.files||[]).entries()){
+    try{
+      const blob = await clinicDocFileBlob(f);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = clinicDocFileName(d, f, i); document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=> URL.revokeObjectURL(url), 30000);
+    }catch(e){ window.open(f.data, "_blank", "noopener"); }
+  }
+}
+async function clinicDocShare(d){
+  if(!d || !(d.files||[]).length){ showToast("No file attached"); return; }
+  const title = d.title || d.category || "Document";
+  try{
+    const files = [];
+    for(const [i,f] of d.files.entries()){
+      const blob = await clinicDocFileBlob(f);
+      files.push(new File([blob], clinicDocFileName(d, f, i), { type: blob.type || f.type || "application/octet-stream" }));
+    }
+    if(navigator.canShare && navigator.canShare({ files })){ await navigator.share({ files, title, text: title }); return; }
+  }catch(e){ if(e && e.name==="AbortError") return; }
+  // No file sharing on this device: share the links (or download).
+  const links = d.files.map(f=> f.data).filter(u=> /^https?:/.test(u));
+  if(links.length){
+    const text = title + (d.docNumber? " (No. "+d.docNumber+")" : "") + "\n" + links.join("\n");
+    if(navigator.share){ try{ await navigator.share({ title, text }); return; }catch(e){ if(e && e.name==="AbortError") return; } }
+    window.open("https://wa.me/?text="+encodeURIComponent(text), "_blank", "noopener");
+    return;
+  }
+  showToast("Sharing isn't available on this device — downloading instead");
+  clinicDocDownload(d);
+}
+async function clinicDocPrint(d){
+  const files = (d && d.files) || [];
+  if(!files.length){ showToast("No file attached"); return; }
+  const imgs = files.filter(f=> (f.type||"").startsWith("image/"));
+  const pdfs = files.filter(f=> !(f.type||"").startsWith("image/"));
+  if(imgs.length){
+    const w = window.open("", "_blank");
+    if(!w){ showToast("Allow pop-ups to print"); return; }
+    w.document.write(`<!doctype html><html><head><title>${escapeHtml(d.title||d.category)}</title><style>@page{margin:8mm}body{margin:0}img{display:block;max-width:100%;max-height:96vh;margin:0 auto;page-break-after:always}</style></head><body>${imgs.map(f=>`<img src="${escapeAttr(f.data)}">`).join("")}<script>Promise.all([...document.images].map(i=>i.complete?1:new Promise(r=>{i.onload=i.onerror=r}))).then(()=>{setTimeout(()=>window.print(),200)});<\/script></body></html>`);
+    w.document.close();
+  }
+  for(const f of pdfs){
+    // PDFs open in the browser's viewer, which has its own Print button.
+    maintViewAttachment(f);
+  }
+  if(pdfs.length) showToast("PDF opened — use the viewer's Print button");
+}
+async function openClinicDocForm(id){
+  const clinics = (await dbGetAll("clinics")).filter(c=>!c.archived);
+  const existing = id ? (await dbGetAll("clinicDocuments")).find(r=>r.id===id) : null;
+  if(id && !existing){ showToast("Document not found"); return; }
+  const d = existing ? Object.assign({}, existing) : { id: uid("cdoc"), category: "", title: "", clinicId: (selectedClinicId && selectedClinicId!=="ALL") ? selectedClinicId : (currentUserRestrictedClinicId||""), files: [], createdAt: nowIso() };
+  let files = (d.files||[]).slice();
+  openSheet(`
+    <button class="sheet-close" onclick="closeSheet()">${icon('close',18)}</button>
+    <h2>${existing? "Document" : "Add Document"}</h2>
+    <div class="field"><label>Type</label><select id="cdCat">
+      <option value="">— Select —</option>
+      ${CLINIC_DOC_CATEGORIES.map(c=>`<option value="${escapeAttr(c)}" ${d.category===c?'selected':''}>${escapeHtml(c)}</option>`).join("")}
+    </select></div>
+    <div class="field"><label>Title</label><input id="cdTitle" value="${escapeAttr(d.title||"")}" placeholder="e.g. AERB licence — RVG, Sector 45"></div>
+    <div class="field-row">
+      <div class="field"><label>Clinic</label><select id="cdClinic"><option value="">All clinics / practice-wide</option>${clinics.map(c=>`<option value="${c.id}" ${d.clinicId===c.id?'selected':''}>${escapeHtml(c.name.replace('Healing Touch Dental – ',''))}</option>`).join("")}</select></div>
+      <div class="field"><label>Person (for degrees / registration)</label><input id="cdPerson" value="${escapeAttr(d.personName||"")}" placeholder="e.g. Dr. Shrey Nandi"></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label>Certificate / Registration No.</label><input id="cdNo" value="${escapeAttr(d.docNumber||"")}"></div>
+      <div class="field"><label>Issued by</label><input id="cdBy" value="${escapeAttr(d.issuedBy||"")}" placeholder="e.g. AERB, HSPCB, Haryana Dental Council"></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label>Issue date</label><input type="date" id="cdIssue" value="${escapeAttr(d.issueDate||"")}"></div>
+      <div class="field"><label>Valid till / Expiry (optional)</label><input type="date" id="cdExpiry" value="${escapeAttr(d.expiryDate||"")}"></div>
+    </div>
+    <div class="field"><label>Notes</label><textarea id="cdNotes" rows="2" placeholder="Renewal process, contact person, fees…">${escapeHtml(d.notes||"")}</textarea></div>
+    <div class="field"><label>Files (photo or PDF)</label>
+      <div id="cdFiles"></div>
+      <input type="file" id="cdFile" accept="image/*,application/pdf" multiple style="display:none;">
+      <button type="button" class="btn btn-outline btn-sm" id="cdFileBtn" style="margin-top:6px;">${icon('clip',14)} Attach photo / PDF</button>
+    </div>
+    ${existing? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+      <button class="btn btn-outline btn-sm" id="cdV">View</button>
+      <button class="btn btn-outline btn-sm" id="cdD">Download</button>
+      <button class="btn btn-outline btn-sm" id="cdS">${icon('share',13)} Share</button>
+      <button class="btn btn-outline btn-sm" id="cdP">${icon('print',13)} Print</button>
+    </div>` : ""}
+    <button class="btn btn-primary btn-block" id="cdSave">Save Document</button>
+    ${existing? `<button class="btn btn-outline btn-block" id="cdDel" style="margin-top:8px;color:var(--red);border-color:var(--red);">${icon('trash',14)} Delete</button>` : ""}
+  `);
+  const renderFiles = ()=>{
+    const w = document.getElementById("cdFiles"); if(!w) return;
+    w.innerHTML = files.length ? files.map((a,i)=>`<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--grey-light);">
+        <span>${icon((a.type||"").startsWith("image/")?'image':'file',16)}</span>
+        <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;">${escapeHtml(a.name||"File")}</span>
+        <button type="button" class="btn btn-outline btn-sm" data-cdfv="${i}">View</button>
+        <button type="button" class="btn btn-outline btn-sm" data-cdfd="${i}">Remove</button>
+      </div>`).join("") : `<div style="font-size:12.5px;color:var(--grey);">No file yet.</div>`;
+    w.querySelectorAll("[data-cdfv]").forEach(b=> b.onclick = ()=> maintViewAttachment(files[Number(b.dataset.cdfv)]));
+    w.querySelectorAll("[data-cdfd]").forEach(b=> b.onclick = ()=>{ files.splice(Number(b.dataset.cdfd),1); renderFiles(); });
+  };
+  renderFiles();
+  const catEl = document.getElementById("cdCat"), titleEl = document.getElementById("cdTitle");
+  catEl.onchange = ()=>{ if(!titleEl.value.trim() && catEl.value) titleEl.value = catEl.value.replace(/ \(.*\)$/,""); };
+  const fi = document.getElementById("cdFile");
+  document.getElementById("cdFileBtn").onclick = ()=> fi.click();
+  fi.onchange = async ()=>{
+    for(const f of Array.from(fi.files||[])){
+      try{
+        if((f.type||"").startsWith("image/")) files.push({ id: uid("att"), name: f.name, type: "image/jpeg", size: f.size, data: await compressImageFile(f, 2200) });
+        else if(f.type==="application/pdf"){
+          if(f.size > 10*1024*1024){ showToast(f.name+" is over 10 MB — please attach a smaller file"); continue; }
+          const data = await new Promise((res,rej)=>{ const fr = new FileReader(); fr.onload = ()=>res(fr.result); fr.onerror = ()=>rej(new Error("read")); fr.readAsDataURL(f); });
+          files.push({ id: uid("att"), name: f.name, type: "application/pdf", size: f.size, data });
+        }else showToast("Only photos and PDF files can be attached");
+      }catch(e){ showToast("Couldn't read "+f.name); }
+    }
+    fi.value = ""; renderFiles();
+  };
+  if(existing){
+    document.getElementById("cdV").onclick = ()=> clinicDocViewFiles(Object.assign({}, d, {files}));
+    document.getElementById("cdD").onclick = ()=> clinicDocDownload(Object.assign({}, d, {files}));
+    document.getElementById("cdS").onclick = ()=> clinicDocShare(Object.assign({}, d, {files}));
+    document.getElementById("cdP").onclick = ()=> clinicDocPrint(Object.assign({}, d, {files}));
+    document.getElementById("cdDel").onclick = async ()=>{
+      if(!confirm("Delete this document? It will go to Trash, where the admin can restore it.")) return;
+      await dbDelete("clinicDocuments", d.id);
+      logActivity("Deleted clinic document: "+(d.title||d.category));
+      closeSheet(); showToast("Deleted"); if(currentPage==="documents") renderClinicDocuments();
+    };
+  }
+  document.getElementById("cdSave").onclick = async ()=>{
+    const category = catEl.value;
+    if(!category){ showToast("Select the document type"); return; }
+    const btn = document.getElementById("cdSave"); btn.disabled = true; btn.textContent = files.some(f=> String(f.data||"").startsWith("data:"))? "Uploading…" : "Saving…";
+    const rec = Object.assign(d, {
+      category, title: titleEl.value.trim() || category.replace(/ \(.*\)$/,""),
+      clinicId: document.getElementById("cdClinic").value, personName: document.getElementById("cdPerson").value.trim(),
+      docNumber: document.getElementById("cdNo").value.trim(), issuedBy: document.getElementById("cdBy").value.trim(),
+      issueDate: document.getElementById("cdIssue").value, expiryDate: document.getElementById("cdExpiry").value,
+      notes: document.getElementById("cdNotes").value.trim(), files, updatedAt: nowIso(), updatedBy: fbCurrentUserEmail || ""
+    });
+    try{ await dbPut("clinicDocuments", rec); }
+    catch(e){ btn.disabled = false; btn.textContent = "Save Document"; showToast("Couldn't save: "+(e.message||e)); return; }
+    logActivity((existing?"Updated":"Added")+" clinic document: "+rec.title);
+    closeSheet(); showToast("Document saved");
+    if(currentPage==="documents") renderClinicDocuments();
+  };
 }
 
 
@@ -19195,6 +19443,7 @@ async function renderDentalChart(body, patient){
       </div>
     </div>
 
+    <button class="btn btn-block" id="btnChartVoice" style="margin-top:14px;background:linear-gradient(135deg,#2E8B7A,#1F5E8C);color:#fff;border:0;">${icon('mic',16)} Voice Notes (AI) — speak the examination, entries fill in</button>
     <div class="section-title" style="margin-top:16px;">Examination</div>
     <p id="dchartSelectedTeethNote">${clinicalChartSelectedTeeth.size? "Selected: "+Array.from(clinicalChartSelectedTeeth).sort((a,b)=>a-b).join(", ") : "Tap one or more teeth above to select them, then record an examination."}</p>
     <div class="field"><label>Select Examination</label>
@@ -19239,6 +19488,7 @@ async function renderDentalChart(body, patient){
     };
   });
   document.getElementById("btnChartDateHistory").onclick = ()=> openChartDateHistorySheet(patient, body, allCharts);
+  document.getElementById("btnChartVoice").onclick = ()=> openChartVoiceSheet(patient, body, examOptions, chartTreatmentTypes);
   const printEntriesBtn = document.getElementById("btnPrintChartEntries");
   if(printEntriesBtn) printEntriesBtn.onclick = ()=>{
     const includeDiagram = document.getElementById("chkPrintChartDiagram").checked;
@@ -19297,6 +19547,173 @@ async function renderDentalChart(body, patient){
     clinicalChartSelectedTeeth.clear();
     renderDentalChart(body, patient);
   };
+}
+
+// ---- Dental chart: AI voice notes ----
+// The dentist speaks the examination ("36 deep caries, RCT advised; 46
+// root stump, extraction; generalised calculus, scaling"). The browser turns
+// speech into text, AI turns the text into tooth-wise chart entries using
+// this clinic's own examination and treatment lists, staff review, and the
+// entries are saved to the chart for the date being viewed.
+let chartVoiceRec = null;
+function speechRecognitionCtor(){ return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
+async function openChartVoiceSheet(patient, body, examOptions, chartTreatmentTypes){
+  const SR = speechRecognitionCtor();
+  const dateLbl = new Date(clinicalChartViewDate).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+  openSheet(`
+    <button class="sheet-close" onclick="chartVoiceStop();closeSheet()">${icon('close',18)}</button>
+    <h2>${icon('mic',18)} Voice Notes (AI)</h2>
+    <p style="margin-bottom:8px;">Speak naturally — tooth number, finding, and treatment advised. e.g. <i>"36 deep caries, RCT advised. 46 root stump, extraction. 11 and 21 discoloured, veneers. Generalised calculus, scaling."</i> Entries go on the chart for <b>${escapeHtml(dateLbl)}</b>.</p>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
+      <button class="btn btn-primary" id="cvRec" ${SR?"":"disabled"} style="flex:1;">${icon('mic',16)} Start Recording</button>
+      <span id="cvStatus" style="font-size:12.5px;color:var(--grey);min-width:110px;">${SR? "Ready" : "Voice not supported in this browser — type below, or use your keyboard's mic"}</span>
+    </div>
+    <div class="field"><label>What was said (you can edit or type)</label><textarea id="cvText" rows="5" placeholder="Your words appear here as you speak…"></textarea></div>
+    <button class="btn btn-block" id="cvParse" style="background:linear-gradient(135deg,#2E8B7A,#1F5E8C);color:#fff;border:0;">${icon('sparkle',15)} Make Chart Entries</button>
+    <div id="cvOut" style="margin-top:12px;"></div>
+  `);
+  const ta = document.getElementById("cvText"), recBtn = document.getElementById("cvRec"), st = document.getElementById("cvStatus");
+  let finalText = "";
+  if(SR) recBtn.onclick = ()=>{
+    if(chartVoiceRec){ chartVoiceStop(); return; }
+    const rec = new SR();
+    rec.lang = "en-IN"; rec.continuous = true; rec.interimResults = true;
+    finalText = ta.value.trim() ? ta.value.trim()+" " : "";
+    rec.onresult = (ev)=>{
+      let interim = "";
+      for(let i=ev.resultIndex;i<ev.results.length;i++){
+        const r = ev.results[i];
+        if(r.isFinal) finalText += r[0].transcript.trim()+". ";
+        else interim += r[0].transcript;
+      }
+      ta.value = (finalText + interim).trim();
+    };
+    rec.onerror = (e)=>{ st.textContent = e.error==="not-allowed" ? "Microphone blocked — allow it in the browser" : "Mic error: "+e.error; };
+    rec.onend = ()=>{ if(chartVoiceRec===rec){ try{ rec.start(); }catch(e){ chartVoiceStop(); } } };
+    try{ rec.start(); }catch(e){ st.textContent = "Couldn't start the mic"; return; }
+    chartVoiceRec = rec;
+    recBtn.innerHTML = `${icon('stop',16)} Stop Recording`; recBtn.style.background = "var(--red)";
+    st.innerHTML = `<span style="color:var(--red);font-weight:700;">● Listening…</span>`;
+  };
+  window.chartVoiceStop = ()=>{
+    const r = chartVoiceRec; chartVoiceRec = null;
+    if(r){ try{ r.stop(); }catch(e){} }
+    const b = document.getElementById("cvRec"), s2 = document.getElementById("cvStatus");
+    if(b){ b.innerHTML = `${icon('mic',16)} Start Recording`; b.style.background = ""; }
+    if(s2) s2.textContent = "Stopped";
+  };
+  document.getElementById("cvParse").onclick = async ()=>{
+    chartVoiceStop();
+    const transcript = ta.value.trim();
+    if(transcript.length<4){ showToast("Record or type the examination first"); return; }
+    const out = document.getElementById("cvOut");
+    out.innerHTML = `<div class="empty-card">Reading the notes…</div>`;
+    let r;
+    try{
+      r = await aiRequest("chart_voice", { transcript, patient: await aiPatientBasics(patient),
+        examOptions: examOptions.map(o=>o.label), treatmentTypes: chartTreatmentTypes.map(t=>t.name) });
+    }catch(e){ out.innerHTML = `<div class="empty-card"><b>AI couldn't read that</b>${escapeHtml(e.message||String(e))}</div>`; return; }
+    const validTooth = (n)=> { n = Number(n); const q = Math.floor(n/10), u = n%10; return (q>=1&&q<=4&&u>=1&&u<=8) || (q>=5&&q<=8&&u>=1&&u<=5); };
+    const drafts = (r.entries||[]).map(e=>({
+      teeth: (Array.isArray(e.teeth)? e.teeth : String(e.teeth||"").split(/[ ,]+/)).map(Number).filter(validTooth),
+      examination: String(e.examination||"").trim(), treatmentType: String(e.treatmentType||"").trim(), notes: String(e.notes||"").trim(), on: true
+    })).filter(d=> d.examination || d.treatmentType);
+    let generalNotes = String(r.generalNotes||"").trim();
+    const examGroups = {}; examOptions.forEach(o=>{ (examGroups[o.group]=examGroups[o.group]||[]).push(o); });
+    const examSel = (i, val)=> `<select data-cvf="examination" data-cvi="${i}">
+        <option value="">— Select —</option>
+        ${val && !examOptions.some(o=>o.label===val)? `<option value="${escapeAttr(val)}" selected>${escapeHtml(val)} (new)</option>`:""}
+        ${Object.keys(examGroups).map(g=>`<optgroup label="${escapeAttr(g)}">${examGroups[g].map(o=>`<option value="${escapeAttr(o.label)}" ${o.label===val?'selected':''}>${escapeHtml(o.label)}</option>`).join("")}</optgroup>`).join("")}
+      </select>`;
+    const txSel = (i, val)=> `<select data-cvf="treatmentType" data-cvi="${i}">
+        <option value="">— None —</option>
+        ${val && !chartTreatmentTypes.some(t=>t.name===val)? `<option value="${escapeAttr(val)}" selected>${escapeHtml(val)} (new)</option>`:""}
+        ${chartTreatmentTypes.map(t=>`<option value="${escapeAttr(t.name)}" ${t.name===val?'selected':''}>${escapeHtml(t.name)}</option>`).join("")}
+      </select>`;
+    out.innerHTML = `
+      <div class="section-title" style="margin-top:0;">Check the entries (${drafts.length})</div>
+      ${drafts.length? drafts.map((d,i)=>`<div class="note-card" style="margin-bottom:8px;">
+        <label class="ai-crs-check" style="margin:0 0 6px;"><input type="checkbox" data-cvon="${i}" checked> <b>Add this entry</b></label>
+        <div class="field-row">
+          <div class="field" style="max-width:150px;"><label>Teeth</label><input data-cvf="teeth" data-cvi="${i}" value="${escapeAttr(d.teeth.join(', '))}" placeholder="e.g. 36, 37"></div>
+          <div class="field"><label>Examination</label>${examSel(i, d.examination)}</div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label>Treatment advised</label>${txSel(i, d.treatmentType)}</div>
+          <div class="field"><label>Notes</label><input data-cvf="notes" data-cvi="${i}" value="${escapeAttr(d.notes)}"></div>
+        </div>
+      </div>`).join("") : `<div class="empty-card">No tooth-wise findings were picked up. Try saying the tooth number before each finding.</div>`}
+      <div class="field"><label>General notes (whole mouth)</label><textarea id="cvGeneral" rows="2">${escapeHtml(generalNotes)}</textarea></div>
+      <label class="ai-crs-check" style="margin-bottom:10px;"><input type="checkbox" id="cvToPlan"> Also add the advised treatments to the Treatment Plan (as Proposed)</label>
+      ${typeof AI_REVIEW_NOTE!=="undefined"? AI_REVIEW_NOTE : ""}
+      <button class="btn btn-primary btn-block" id="cvSave" style="margin-top:8px;">${icon('check',15)} Save to Chart</button>`;
+    out.querySelectorAll("[data-cvf]").forEach(el=> el.addEventListener("change", ()=>{
+      const d = drafts[Number(el.dataset.cvi)]; if(!d) return;
+      if(el.dataset.cvf==="teeth") d.teeth = el.value.split(/[ ,]+/).map(Number).filter(validTooth);
+      else d[el.dataset.cvf] = el.value.trim();
+    }));
+    out.querySelectorAll("[data-cvon]").forEach(el=> el.addEventListener("change", ()=>{ drafts[Number(el.dataset.cvon)].on = el.checked; }));
+    document.getElementById("cvSave").onclick = async ()=>{
+      out.querySelectorAll("[data-cvf]").forEach(el=>{ const d = drafts[Number(el.dataset.cvi)]; if(!d) return; if(el.dataset.cvf==="teeth") d.teeth = el.value.split(/[ ,]+/).map(Number).filter(validTooth); else d[el.dataset.cvf] = el.value.trim(); });
+      generalNotes = document.getElementById("cvGeneral").value.trim();
+      const chosen = drafts.filter(d=> d.on && d.teeth.length && d.examination);
+      const skipped = drafts.filter(d=> d.on && (!d.teeth.length || !d.examination)).length;
+      if(!chosen.length && !generalNotes){ showToast(skipped? "Each entry needs teeth and an examination" : "Nothing to save"); return; }
+      const btn = document.getElementById("cvSave"); btn.disabled = true; btn.textContent = "Saving…";
+      const s = (await dbGetAll("settings"))[0] || {};
+      let record = (await dbGetAll("dentalCharts")).find(c=> c.patientId===patient.id && c.date===clinicalChartViewDate);
+      if(!record) record = { id: uid("chart"), patientId: patient.id, date: clinicalChartViewDate, doctor: s.doctorName||"", entries: [], createdAt: nowIso() };
+      record.entries = record.entries || [];
+      const added = [];
+      for(const d of chosen){
+        const found = examOptions.find(o=> o.label===d.examination);
+        const entry = { id: uid("dcentry"), teeth: d.teeth.slice().sort((a,b)=>a-b), category: found? found.group : "", examination: d.examination,
+          cond: found? found.cond : "Custom", treatmentType: d.treatmentType, notes: d.notes, viaVoice: true, createdAt: nowIso() };
+        record.entries.push(entry); added.push(entry);
+      }
+      record.updatedAt = nowIso();
+      if(added.length) await dbPut("dentalCharts", record);
+      for(const e of added) await syncChartEntryToExamination(patient, e, clinicalChartViewDate, record.doctor);
+      if(generalNotes) await syncChartEntryToExamination(patient, { teeth: [], examination: generalNotes, notes: "" }, clinicalChartViewDate, record.doctor);
+      let planNote = "";
+      if(document.getElementById("cvToPlan").checked){
+        const items = added.filter(e=> e.treatmentType).map(e=>({ treatment: e.treatmentType, tooth: e.teeth.join(", "), qty: e.teeth.length||1, diagnosis: e.examination }));
+        if(items.length){ const n = await addAdvisedItemsToPlan(patient, items, { doctor: record.doctor }); planNote = " · "+n+" added to the treatment plan"; }
+      }
+      logActivity("Dental chart voice notes: "+added.length+" entr"+(added.length===1?"y":"ies")+" for "+patient.name, {patientId: patient.id});
+      showToast("Saved "+added.length+" chart entr"+(added.length===1?"y":"ies")+planNote+(skipped? " · "+skipped+" skipped (no teeth/examination)":""));
+      closeSheet();
+      renderDentalChart(body, patient);
+    };
+  };
+}
+
+// Adds advised (Proposed) treatments to today's "Treatment Advised" plan for
+// the patient, creating it if needed. Fees come from the clinic's treatment
+// price list when the name matches. Returns how many items were added.
+async function addAdvisedItemsToPlan(patient, items, opts){
+  opts = opts || {};
+  const today = toDateKey(new Date());
+  const clinics = (await dbGetAll("clinics")).filter(c=>!c.archived);
+  const presets = await dbGetAll("treatmentPresets");
+  const feeFor = (name)=>{ const p = presets.find(x=> (x.name||"").trim().toLowerCase()===String(name||"").trim().toLowerCase()); return p? (Number(p.fee)||0) : 0; };
+  let plan = (await dbGetAll("treatmentPlans")).find(pl=> pl.patientId===patient.id && pl.advisedDate===today);
+  if(!plan) plan = { id: uid("plan"), patientId: patient.id, title: "Treatment Advised — "+new Date().toLocaleDateString(), advisedDate: today,
+    clinicId: opts.clinicId || clinicIdForNewRecord(patient, clinics), doctor: opts.doctor || patient.treatingDoctor || "", createdDate: nowIso(), items: [], createdAt: nowIso() };
+  plan.items = plan.items || [];
+  let n = 0;
+  for(const it of items){
+    if(!it.treatment) continue;
+    const fee = (it.fee!==undefined && it.fee!==null && it.fee!=="") ? (Number(it.fee)||0) : feeFor(it.treatment);
+    plan.items.push({ id: uid("planitem"), tooth: it.tooth||"", diagnosis: it.diagnosis||"", treatment: it.treatment, qty: Number(it.qty)||1, fee,
+      discount: Number(it.discount)||0, discountType: it.discountType||"flat", priority: "Normal", status: "Proposed", createdAt: nowIso() });
+    n++;
+  }
+  if(!n) return 0;
+  plan.updatedAt = nowIso();
+  await dbPut("treatmentPlans", plan);
+  logActivity("Added "+n+" advised treatment"+(n>1?"s":"")+" to the treatment plan for "+patient.name, {patientId: patient.id});
+  return n;
 }
 
 // Keeps Profile > Examination > Observations in sync with what gets
@@ -32173,36 +32590,47 @@ async function openQuickOpdForm(patient){
     .sort((a,b)=> new Date(a.date||0)-new Date(b.date||0));
   const pendNet = (it)=>{ const g = (Number(it.fee)||0)*(Number(it.qty)||1); return g - (it.discountType==="flat" ? Math.min(g, Number(it.discount)||0) : g*((Number(it.discount)||0)/100)); };
   const invBal = (inv)=> (Number(inv.totalNet)||0)-(Number(inv.amountPaid)||0);
-  const pendingHtml = (!pendingTx.length && !pendingInv.length) ? "" : `
+  // Treatments billed on each pending invoice (linked by sourceItemId).
+  const itemIndex = {};
+  qopdPlans.forEach(pl=> (pl.items||[]).forEach(it=>{ itemIndex[it.id] = { plan: pl, item: it }; }));
+  const invTx = {};
+  pendingInv.forEach(inv=>{ const seen = new Set(); invTx[inv.id] = (inv.items||[]).map(li=> li.sourceItemId).filter(id=> id && itemIndex[id] && !seen.has(id) && seen.add(id)).map(id=> itemIndex[id]); });
+  const onPendingInvoice = new Set(); Object.values(invTx).forEach(list=> list.forEach(x=> onPendingInvoice.add(x.item.id)));
+  const pendingTxShown = pendingTx.filter(p=> !onPendingInvoice.has(p.item.id));
+  const txControlHtml = (p)=> `<div class="note-card" style="margin-bottom:8px;">
+      <div><b>${escapeHtml(p.item.treatment||"Treatment")}</b>${p.item.tooth? ` <span style="color:var(--grey);">· Tooth ${escapeHtml(p.item.tooth)}</span>`:""}
+        <div style="font-size:12px;color:var(--grey);margin-top:2px;">${escapeHtml(p.item.status==="Started"? (p.item.stage||"In Progress") : (p.item.status||""))} · ${new Date(p.item.treatmentDate||p.plan.createdDate||p.plan.createdAt||Date.now()).toLocaleDateString()}${p.item.performedBy||p.plan.doctor? " · Dr. "+escapeHtml(p.item.performedBy||p.plan.doctor):""} · ${finMoney(pendNet(p.item),cur)}${(p.item.sittings||[]).length? " · "+p.item.sittings.length+" note"+(p.item.sittings.length>1?"s":""):""}</div>
+      </div>
+      <div class="field" style="margin:8px 0 6px;"><textarea data-qopdtxnote="${escapeAttr(p.item.id)}" rows="2" placeholder="Treatment notes for today's sitting (optional)"></textarea></div>
+      <div class="field" style="margin:0;"><label>Status after today</label><select data-qopdtxstatus="${escapeAttr(p.item.id)}">
+        <option value="">No change (${escapeHtml(p.item.status==="Started"? (p.item.stage||"In Progress") : (p.item.status||""))})</option>
+        <option value="Started">Started</option><option value="In Progress">In Progress</option><option value="Completed">Completed</option>
+      </select></div>
+    </div>`;
+  const pendingHtml = (!pendingTxShown.length && !pendingInv.length) ? "" : `
     <div class="qopd-section qopd-open" data-qopdsection="0" style="border-color:#E8D2AC;">
       <div class="qopd-section-header" data-qopdtoggle="0">
         <div class="qopd-icon-circle" style="background:#FDF3E3;color:#B8863B;">${icon('bell',18)}</div>
         <div class="qopd-section-titlewrap">
           <div class="qopd-section-step">From earlier visits</div>
-          <div class="qopd-section-name">Pending — ${[pendingTx.length? pendingTx.length+" treatment"+(pendingTx.length>1?"s":"") : "", pendingInv.length? finMoney(pendingInv.reduce((a,i)=>a+invBal(i),0),cur)+" due" : ""].filter(Boolean).join(" · ")}</div>
+          <div class="qopd-section-name">Pending — ${[(pendingTx.length||onPendingInvoice.size)? (new Set([...pendingTx.map(p=>p.item.id), ...onPendingInvoice])).size+" treatment"+((new Set([...pendingTx.map(p=>p.item.id), ...onPendingInvoice])).size>1?"s":"") : "", pendingInv.length? finMoney(pendingInv.reduce((a,i)=>a+invBal(i),0),cur)+" due" : ""].filter(Boolean).join(" · ")}</div>
         </div>
         <div class="qopd-filled-dot"></div>
         <div class="qopd-chevron">${icon('chevron',18)}</div>
       </div>
       <div class="qopd-section-body">
-        ${pendingTx.length? `<div class="section-title" style="margin-top:0;">Pending Treatments</div>
-        ${pendingTx.map((p,i)=>`<div class="note-card" style="margin-bottom:10px;">
-          <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;">
-            <div><b>${escapeHtml(p.item.treatment||"Treatment")}</b>${p.item.tooth? ` <span style="color:var(--grey);">· Tooth ${escapeHtml(p.item.tooth)}</span>`:""}
-              <div style="font-size:12px;color:var(--grey);margin-top:2px;">${escapeHtml(p.item.status)} · ${new Date(p.item.treatmentDate||p.plan.createdDate||p.plan.createdAt||Date.now()).toLocaleDateString()}${p.item.performedBy||p.plan.doctor? " · Dr. "+escapeHtml(p.item.performedBy||p.plan.doctor):""} · ${finMoney(pendNet(p.item),cur)}${(p.item.sittings||[]).length? " · "+p.item.sittings.length+" note"+(p.item.sittings.length>1?"s":""):""}</div>
-            </div>
-          </div>
-          <div class="field" style="margin:8px 0 6px;"><textarea data-qopdpendnote="${i}" rows="2" placeholder="Treatment notes for today's sitting (optional)"></textarea></div>
-          <label class="ai-crs-check" style="margin:0;"><input type="checkbox" data-qopdpenddone="${i}"> Mark this treatment as Completed</label>
-        </div>`).join("")}` : ""}
-        ${pendingInv.length? `<div class="section-title" style="${pendingTx.length?"":"margin-top:0;"}">Pending Payments</div>
+        ${pendingTxShown.length? `<div class="section-title" style="margin-top:0;">Pending Treatments</div>
+        ${pendingTxShown.map(txControlHtml).join("")}` : ""}
+        ${pendingInv.length? `<div class="section-title" style="${pendingTxShown.length?"":"margin-top:0;"}">Pending Payments</div>
         <div class="list-card" style="margin-bottom:10px;">${pendingInv.map((inv,i)=>`<div class="clinic-row" style="gap:10px;">
           <label style="display:flex;align-items:center;gap:10px;cursor:pointer;flex:1;min-width:0;">
             <input type="checkbox" data-qopdpaychk="${i}" style="width:18px;height:18px;flex-shrink:0;">
             <div><div class="name">${escapeHtml(inv.invoiceNumber||"Invoice")}</div><div class="addr">${new Date(inv.date||Date.now()).toLocaleDateString()} · Total ${finMoney(inv.totalNet||0,cur)} · Paid ${finMoney(inv.amountPaid||0,cur)} · <b style="color:var(--red);">Due ${finMoney(invBal(inv),cur)}</b></div></div>
           </label>
           <input type="number" min="0" step="0.01" data-qopdpayamt="${i}" value="${invBal(inv).toFixed(2)}" disabled style="width:100px;text-align:right;">
-        </div>`).join("")}</div>
+        </div>${(invTx[inv.id]||[]).length? `<div style="padding:4px 12px 8px;border-bottom:1px solid var(--grey-light);">
+          <div style="font-size:11.5px;font-weight:700;color:var(--grey);text-transform:uppercase;letter-spacing:.3px;margin:4px 0 6px;">Treatments on ${escapeHtml(inv.invoiceNumber||"this invoice")}</div>
+          ${invTx[inv.id].map(txControlHtml).join("")}</div>` : ""}`).join("")}</div>
         <div class="field-row">
           <div class="field"><label>Payment Mode (pending)</label><select id="qopdPendMode">${FIN_PAYMENT_MODES.map(m=>`<option value="${m}">${m}</option>`).join("")}</select></div>
           <div class="field"><label>Receiving now</label><div class="kiosk-select-display" id="qopdPendTotal">${finMoney(0,cur)}</div></div>
@@ -32211,14 +32639,21 @@ async function openQuickOpdForm(patient){
       </div>
     </div>`;
   function readPendingActions(){
-    const tx = pendingTx.map((p,i)=>({ p, note: (document.querySelector(`[data-qopdpendnote="${i}"]`)||{}).value||"", done: !!(document.querySelector(`[data-qopdpenddone="${i}"]`)||{}).checked }))
-      .map(x=> Object.assign(x, {note: x.note.trim()})).filter(x=> x.note || x.done);
+    const tx = [];
+    document.querySelectorAll("[data-qopdtxnote]").forEach(ta=>{
+      const id = ta.dataset.qopdtxnote, p = itemIndex[id]; if(!p) return;
+      const sel = document.querySelector(`[data-qopdtxstatus="${CSS.escape(id)}"]`);
+      const note = (ta.value||"").trim(), status = sel ? sel.value : "";
+      if(note || status) tx.push({ p, note, status, done: status==="Completed" });
+    });
     const pays = pendingInv.map((inv,i)=>({ inv, on: !!(document.querySelector(`[data-qopdpaychk="${i}"]`)||{}).checked, amount: parseFloat((document.querySelector(`[data-qopdpayamt="${i}"]`)||{}).value)||0 }))
       .filter(x=> x.on && x.amount>0).map(x=> Object.assign(x, {amount: Math.min(x.amount, invBal(x.inv))})).filter(x=> x.amount>0);
     return { tx, pays };
   }
 
-  let qopdRows = [{ treatment:"", tooth:"", toothCount:0, toothMultiply:false, fee:0 }];
+  let qopdRows = [{ treatment:"", tooth:"", toothCount:0, toothMultiply:false, fee:0, status:"Completed", notes:"" }];
+  // Treatment advised (planned, with charges) — saved to the treatment plan as Proposed.
+  let qopdAdvRows = [];
   let qopdRx = [];
 
   function rowQty(row){ return (row.toothMultiply && row.toothCount>1) ? row.toothCount : 1; }
@@ -32240,8 +32675,74 @@ async function openQuickOpdForm(patient){
           </div>
           <div class="field"><label>Fee</label><input type="number" min="0" data-qopdfield="fee" data-qopdidx="${idx}" value="${row.fee}"></div>
         </div>
+        <div class="field-row">
+          <div class="field"><label>Status</label><select data-qopdfield="status" data-qopdidx="${idx}">${["Completed","In Progress","Started"].map(o=>`<option value="${o}" ${(row.status||"Completed")===o?'selected':''}>${o}</option>`).join("")}</select></div>
+          <div class="field"><label>Treatment notes (optional)</label><input data-qopdfield="notes" data-qopdidx="${idx}" value="${escapeAttr(row.notes||"")}" placeholder="e.g. Access opening done, BMP 1/3"></div>
+        </div>
       </div>
     `;
+  }
+
+  function advRowGross(r){ return (Number(r.fee)||0)*(Number(r.qty)||1); }
+  function advRowDisc(r){ const g = advRowGross(r); return r.discountType==="percent" ? g*((Number(r.discount)||0)/100) : Math.min(g, Number(r.discount)||0); }
+  function advRowHtml(r, idx){
+    return `
+      <div class="note-card" data-qopdadv="${idx}" style="margin-bottom:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <b style="font-size:12.5px;color:var(--grey);">Advised ${idx+1}</b>
+          <button type="button" class="btn btn-outline btn-sm" data-qopdadvremove="${idx}" style="color:var(--red);border-color:var(--red);padding:4px 8px;">${icon('xcircle',13)} Remove</button>
+        </div>
+        <div class="field"><label>Treatment</label><input data-qopdadvf="treatment" data-qopdadvi="${idx}" placeholder="e.g. Root Canal Treatment" value="${escapeAttr(r.treatment)}"></div>
+        <div class="field-row">
+          <div class="field"><label>Tooth (optional)</label>
+            <div class="kiosk-select-display" id="qopdAdvTooth${idx}">${r.tooth? escapeHtml(r.tooth)+((Number(r.qty)||1)>1? " (× "+r.qty+" teeth)":"") : "Tap Add Tooth to select"}</div>
+            <button type="button" class="btn btn-outline btn-sm" data-qopdadvtooth="${idx}" style="margin-top:6px;">Add Tooth</button>
+          </div>
+          <div class="field"><label>Fee (per tooth / unit)</label><input type="number" min="0" data-qopdadvf="fee" data-qopdadvi="${idx}" value="${r.fee}"></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label>Qty</label><input type="number" min="1" data-qopdadvf="qty" data-qopdadvi="${idx}" value="${r.qty||1}"></div>
+          <div class="field"><label>Discount</label><input type="number" min="0" data-qopdadvf="discount" data-qopdadvi="${idx}" value="${r.discount||0}"></div>
+          <div class="field"><label>Type</label><select data-qopdadvf="discountType" data-qopdadvi="${idx}"><option value="flat" ${r.discountType!=="percent"?'selected':''}>₹ Flat</option><option value="percent" ${r.discountType==="percent"?'selected':''}>% Percent</option></select></div>
+        </div>
+      </div>`;
+  }
+  function renderAdvRows(){
+    const wrap = document.getElementById("qopdAdvWrap"); if(!wrap) return;
+    wrap.innerHTML = qopdAdvRows.map((r,i)=>advRowHtml(r,i)).join("");
+    wrap.querySelectorAll("[data-qopdadvf]").forEach(el=>{
+      const evt = el.tagName==="SELECT" ? "change" : "input";
+      el.addEventListener(evt, ()=>{
+        const r = qopdAdvRows[Number(el.dataset.qopdadvi)], f = el.dataset.qopdadvf;
+        r[f] = (f==="fee"||f==="discount"||f==="qty") ? (parseFloat(el.value)||0) : el.value;
+        recalcAdv(); refreshFilledStatus();
+      });
+    });
+    qopdAdvRows.forEach((r,i)=>{
+      const tEl = wrap.querySelector(`[data-qopdadvf="treatment"][data-qopdadvi="${i}"]`), fEl = wrap.querySelector(`[data-qopdadvf="fee"][data-qopdadvi="${i}"]`);
+      wireTreatmentPresetAutofill(tEl, fEl);
+      if(fEl) fEl.addEventListener("input", ()=>{ r.fee = parseFloat(fEl.value)||0; recalcAdv(); });
+    });
+    wrap.querySelectorAll("[data-qopdadvtooth]").forEach(el=> el.onclick = ()=>{
+      const i = Number(el.dataset.qopdadvtooth), r = qopdAdvRows[i];
+      openToothPicker(r.tooth, (value, count, multiply)=>{
+        r.tooth = value;
+        if(count>=1 && (multiply || (Number(r.qty)||1)<=1 || count>1)) r.qty = count;
+        renderAdvRows(); recalcAdv();
+      });
+    });
+    wrap.querySelectorAll("[data-qopdadvremove]").forEach(el=> el.onclick = ()=>{ qopdAdvRows.splice(Number(el.dataset.qopdadvremove),1); renderAdvRows(); recalcAdv(); refreshFilledStatus(); });
+    recalcAdv();
+  }
+  function recalcAdv(){
+    const box = document.getElementById("qopdAdvTotals"); if(!box) return;
+    const rows = qopdAdvRows.filter(r=> String(r.treatment||"").trim());
+    if(!rows.length){ box.innerHTML = ""; box.style.display = "none"; return; }
+    box.style.display = "";
+    const g = rows.reduce((a,r)=>a+advRowGross(r),0), d = rows.reduce((a,r)=>a+advRowDisc(r),0);
+    box.innerHTML = `${rows.map(r=>`<div class="row"><span>${escapeHtml(r.treatment)}${r.tooth? " ("+escapeHtml(r.tooth)+")":""}${(Number(r.qty)||1)>1? " × "+r.qty:""}</span><span>${finMoney(advRowGross(r),cur)}</span></div>`).join("")}
+      ${d? `<div class="row"><span>Discount</span><span>− ${finMoney(d,cur)}</span></div>`:""}
+      <div class="row final"><span>Estimated Total</span><span>${finMoney(g-d,cur)}</span></div>`;
   }
 
   function rxRowHtml(m, idx){
@@ -32286,6 +32787,7 @@ async function openQuickOpdForm(patient){
         qopdRows[idx][field] = field==="fee" ? (parseFloat(el.value)||0) : el.value;
         recalc();
       });
+      if(el.tagName==="SELECT") el.addEventListener("change", ()=>{ qopdRows[parseInt(el.dataset.qopdidx)][el.dataset.qopdfield] = el.value; });
     });
     qopdRows.forEach((r,i)=>{
       const treatmentEl = document.querySelector(`[data-qopdfield="treatment"][data-qopdidx="${i}"]`);
@@ -32419,6 +32921,10 @@ async function openQuickOpdForm(patient){
       </div>
       <div class="qopd-section-body">
         <div class="field"><textarea id="qopdTreatmentAdvised" rows="2" placeholder="What's being recommended based on this exam..."></textarea></div>
+        <div class="section-title" style="margin-top:4px;">Advised treatments with charges <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--grey);">— added to the Treatment Plan as Proposed</span></div>
+        <div id="qopdAdvWrap"></div>
+        <button type="button" class="btn btn-outline btn-block" id="btnQopdAddAdv" style="margin-bottom:10px;">${icon('plus',15)} Add Advised Treatment</button>
+        <div class="plan-totals" id="qopdAdvTotals" style="display:none;"></div>
       </div>
     </div>
 
@@ -32506,7 +33012,7 @@ async function openQuickOpdForm(patient){
     const checks = {
       0: ()=>{ const a = readPendingActions(); return a.tx.length || a.pays.length; },
       1: ()=> document.getElementById("qopdChiefComplaint").value.trim() || document.getElementById("qopdObservations").value.trim() || document.getElementById("qopdDiagnosis").value.trim(),
-      2: ()=> document.getElementById("qopdTreatmentAdvised").value.trim(),
+      2: ()=> document.getElementById("qopdTreatmentAdvised").value.trim() || qopdAdvRows.some(r=> String(r.treatment||"").trim()),
       3: ()=> qopdRows.some(r=> r.treatment.trim() && rowGross(r)>0),
       4: ()=> qopdRx.some(m=> m.drugName && m.drugName.trim()),
       5: ()=> document.getElementById("qopdInvestigations").value.trim() || document.getElementById("qopdFollowUp").value,
@@ -32568,8 +33074,13 @@ async function openQuickOpdForm(patient){
 
   document.getElementById("qopdDiscount").addEventListener("input", recalc);
   document.getElementById("qopdDiscountType").addEventListener("change", recalc);
+  document.getElementById("btnQopdAddAdv").onclick = ()=>{
+    qopdAdvRows.push({ treatment:"", tooth:"", qty:1, fee:0, discount:0, discountType:"flat" });
+    renderAdvRows();
+    const last = document.querySelector(`[data-qopdadvf="treatment"][data-qopdadvi="${qopdAdvRows.length-1}"]`); if(last) last.focus();
+  };
   document.getElementById("btnQopdAddRow").onclick = ()=>{
-    qopdRows.push({ treatment:"", tooth:"", toothCount:0, toothMultiply:false, fee:0 });
+    qopdRows.push({ treatment:"", tooth:"", toothCount:0, toothMultiply:false, fee:0, status:"Completed", notes:"" });
     renderTreatmentRows();
   };
   document.getElementById("btnQopdAddRx").onclick = ()=>{
@@ -32633,8 +33144,9 @@ async function openQuickOpdForm(patient){
     const validRxRows = qopdRx.filter(m=> m.drugName && m.drugName.trim());
     const pendingActs = readPendingActions();
     const toothFindings = qopdQuickTeeth.get();
+    const advRows = qopdAdvRows.filter(r=> String(r.treatment||"").trim());
 
-    if(!chiefComplaint && !observations && !diagnosis && !treatmentAdvised && !validTreatmentRows.length && !validRxRows.length && !investigations && !followUpDateVal && !pendingActs.tx.length && !pendingActs.pays.length && !toothFindings.length){
+    if(!chiefComplaint && !observations && !diagnosis && !treatmentAdvised && !validTreatmentRows.length && !validRxRows.length && !investigations && !followUpDateVal && !pendingActs.tx.length && !pendingActs.pays.length && !toothFindings.length && !advRows.length){
       showToast("Nothing to save — fill in at least one section");
       return null;
     }
@@ -32646,15 +33158,17 @@ async function openQuickOpdForm(patient){
     // Pending treatments from earlier visits: today's notes + completion.
     if(pendingActs.tx.length){
       const touched = new Map();
-      pendingActs.tx.forEach(({p, note, done})=>{
+      pendingActs.tx.forEach(({p, note, status, done})=>{
         const pl = touched.get(p.plan.id) || p.plan; touched.set(pl.id, pl);
         const it = (pl.items||[]).find(x=> x.id===p.item.id); if(!it) return;
         if(note){ it.sittings = it.sittings || []; it.sittings.push({ id: uid("sitting"), date: toDateKey(new Date()), note, doctor, createdAt: nowTs }); }
-        if(done){ it.status = "Completed"; it.completedAt = nowTs; if(!it.performedBy && doctor) it.performedBy = doctor; }
-        pendingDone.tx.push({ treatment: it.treatment, tooth: it.tooth, note, done });
+        if(status==="Completed"){ it.status = "Completed"; it.completedAt = nowTs; delete it.stage; if(!it.performedBy && doctor) it.performedBy = doctor; }
+        else if(status==="Started" || status==="In Progress"){ it.status = "Started"; it.stage = status; if(!it.treatmentDate) it.treatmentDate = nowTs; if(!it.performedBy && doctor) it.performedBy = doctor; }
+        pendingDone.tx.push({ treatment: it.treatment, tooth: it.tooth, note, done, status });
       });
       for(const pl of touched.values()){ pl.updatedAt = nowTs; await dbPut("treatmentPlans", pl); }
-      const nDone = pendingDone.tx.filter(x=>x.done).length, nNotes = pendingDone.tx.filter(x=>x.note).length;
+      const nDone = pendingDone.tx.filter(x=>x.done).length, nNotes = pendingDone.tx.filter(x=>x.note).length, nStat = pendingDone.tx.filter(x=>x.status && !x.done).length;
+      if(nStat) createdParts.push(nStat+" treatment status update"+(nStat>1?"s":""));
       if(nDone) createdParts.push(nDone+" pending treatment"+(nDone>1?"s":"")+" completed");
       if(nNotes) createdParts.push("Treatment notes");
     }
@@ -32676,11 +33190,20 @@ async function openQuickOpdForm(patient){
       createdParts.push("Pending payment "+finMoney(pendingDone.pays.reduce((a,x)=>a+x.amount,0), cur));
     }
 
-    if(chiefComplaint || observations || diagnosis || treatmentAdvised || investigations || toothFindings.length){
+    let advisedSaved = [];
+    if(advRows.length){
+      const items = advRows.map(r=>({ treatment: r.treatment.trim(), tooth: r.tooth||"", qty: Number(r.qty)||1, fee: Number(r.fee)||0, discount: Number(r.discount)||0, discountType: r.discountType==="percent"?"percent":"flat", diagnosis }));
+      const n = await addAdvisedItemsToPlan(patient, items, { doctor, clinicId });
+      if(n){ advisedSaved = items; createdParts.push("Treatment Plan ("+n+" advised)"); }
+    }
+    const advisedLine = advisedSaved.map(r=> r.treatment+(r.tooth? " ("+r.tooth+")":"")).join("; ");
+    const treatmentAdvisedFull = [treatmentAdvised, advisedLine && !treatmentAdvised.includes(advisedLine) ? advisedLine : ""].filter(Boolean).join("\n");
+
+    if(chiefComplaint || observations || diagnosis || treatmentAdvisedFull || investigations || toothFindings.length){
       await dbAdd("examinations", {
         id: uid("exam"), patientId: patient.id, date: nowTs, doctor,
         chiefComplaint: chiefComplaint || "—",
-        observations, diagnosis, investigations, treatmentAdvised, notes:"",
+        observations, diagnosis, investigations, treatmentAdvised: treatmentAdvisedFull, notes:"",
         toothFindings,
         clinicId: currentUserRestrictedClinicId || patient.preferredClinicId || ""
       });
@@ -32700,7 +33223,11 @@ async function openQuickOpdForm(patient){
       // stored on each Treatment Done item and its invoice line, so the
       // treatment, the invoice and the receipt all show the discounted net.
       const planItems = validTreatmentRows.map(r=> ({ id: uid("planitem"), treatmentDate: nowTs, tooth: r.tooth, diagnosis, treatment: r.treatment.trim(),
-          qty: rowQty(r), fee: Number(r.fee)||0, discount:0, discountType:"flat", priority:"Normal", status:"Completed", performedBy: doctor }));
+          qty: rowQty(r), fee: Number(r.fee)||0, discount:0, discountType:"flat", priority:"Normal",
+          status: (r.status==="Started"||r.status==="In Progress") ? "Started" : "Completed",
+          ...((r.status==="Started"||r.status==="In Progress") ? { stage: r.status } : { completedAt: nowTs }),
+          ...(r.notes && r.notes.trim() ? { notes: r.notes.trim(), sittings: [{ id: uid("sitting"), date: toDateKey(new Date()), note: r.notes.trim(), doctor, createdAt: nowTs }] } : {}),
+          performedBy: doctor }));
       if(discountAmt>0) applyOverallDiscountToItems(planItems, planItems.map(it=> it.fee*it.qty), discountAmt);
       const plan = {
         id: uid("plan"), patientId: patient.id, clinicId, doctor, createdDate: nowTs,
@@ -32760,7 +33287,7 @@ async function openQuickOpdForm(patient){
     return {
       createdParts, doctor, clinicId,
       chiefComplaint, observations, diagnosis, treatmentAdvised, investigations, followUpDateVal, advice,
-      validTreatmentRows, validRxRows, billing, pendingDone
+      validTreatmentRows, validRxRows, billing, pendingDone, advisedSaved
     };
   }
 
@@ -32795,17 +33322,19 @@ async function printQuickOpdSummary(patient, clinic, r){
     sections.push(`<h3>On Examination</h3><table>${rows}</table>`);
   }
 
-  if(r.treatmentAdvised){
-    sections.push(`<h3>Treatment Advised</h3><p>${escapeHtml(r.treatmentAdvised)}</p>`);
+  if(r.treatmentAdvised || (r.advisedSaved||[]).length){
+    const advRows = (r.advisedSaved||[]).map(a=>({ tooth: a.tooth||"", treatment: a.treatment, fee: a.fee, qty: a.qty, discount: a.discount, discountType: a.discountType }));
+    sections.push(`<h3>Treatment Advised</h3>${r.treatmentAdvised? `<p>${escapeHtml(r.treatmentAdvised)}</p>`:""}${advRows.length? treatmentCostTableHtml(advRows, { cur, overall: 0, showDate:false, showStatus:false }) : ""}`);
   }
 
   if(r.billing && r.billing.rows.length){
     const b = r.billing;
-    const costRows = b.rows.map(row=>({ tooth: row.tooth||"", treatment: row.treatment||"", fee: row.fee, qty: (row.toothMultiply && row.toothCount>1) ? row.toothCount : 1, discount: 0, status: "Completed" }));
+    const costRows = b.rows.map(row=>({ tooth: row.tooth||"", treatment: row.treatment||"", fee: row.fee, qty: (row.toothMultiply && row.toothCount>1) ? row.toothCount : 1, discount: 0, status: row.status||"Completed", notes: row.notes||"" }));
+    const anyNotDone = costRows.some(x=> x.status!=="Completed");
     const paidHtml = b.payment? `<div style="margin:6px 0 0 auto;max-width:340px;font-size:13px;display:flex;justify-content:space-between;gap:16px;"><span>Paid (${escapeHtml(b.mode)}) — Receipt ${escapeHtml(b.payment.receiptNumber)}</span><span>${finMoney(b.payment.amount,cur)}</span></div>` : "";
     sections.push(`
       <h3>Treatment Done &amp; Charges</h3>
-      ${treatmentCostTableHtml(costRows, { cur, overall: b.discountAmt, showDate:false, showStatus:false })}
+      ${treatmentCostTableHtml(costRows, { cur, overall: b.discountAmt, showDate:false, showStatus: anyNotDone })}
       ${paidHtml}
     `);
   }
@@ -32813,7 +33342,7 @@ async function printQuickOpdSummary(patient, clinic, r){
   const pd = r.pendingDone;
   if(pd && (pd.tx.length || pd.pays.length)){
     let html = "";
-    if(pd.tx.length) html += `<table><thead><tr><th>Earlier treatment</th><th>Today</th></tr></thead><tbody>${pd.tx.map(x=>`<tr><td>${escapeHtml(x.treatment||"Treatment")}${x.tooth? " (Tooth "+escapeHtml(x.tooth)+")":""}</td><td>${[x.done? "<b>Completed</b>":"", x.note? escapeHtml(x.note):""].filter(Boolean).join(" — ")}</td></tr>`).join("")}</tbody></table>`;
+    if(pd.tx.length) html += `<table><thead><tr><th>Earlier treatment</th><th>Today</th></tr></thead><tbody>${pd.tx.map(x=>`<tr><td>${escapeHtml(x.treatment||"Treatment")}${x.tooth? " (Tooth "+escapeHtml(x.tooth)+")":""}</td><td>${[x.status? "<b>"+escapeHtml(x.status)+"</b>":"", x.note? escapeHtml(x.note):""].filter(Boolean).join(" — ")}</td></tr>`).join("")}</tbody></table>`;
     if(pd.pays.length) html += `<table style="margin-top:8px;"><thead><tr><th>Invoice</th><th>Receipt</th><th>Mode</th><th style="text-align:right;">Received</th><th style="text-align:right;">Balance</th></tr></thead><tbody>${pd.pays.map(x=>`<tr><td>${escapeHtml(x.invoiceNumber||"")}</td><td>${escapeHtml(x.receiptNumber||"")}</td><td>${escapeHtml(x.mode||"")}</td><td style="text-align:right;">${finMoney(x.amount,cur)}</td><td style="text-align:right;">${finMoney(Math.max(0,x.balance||0),cur)}</td></tr>`).join("")}</tbody></table>`;
     sections.push(`<h3>Pending From Earlier Visits</h3>${html}`);
   }
@@ -34894,6 +35423,7 @@ async function renderMore(){
         ${canAccessModule("inventory")? `<div class="list-row" id="rowInventory"><span class="row-ico">${icon('box',18)}</span><span class="txt">Inventory</span><span class="meta">Materials, stock, alerts</span><span class="chev">${icon('chevron',16)}</span></div>` : ""}
         ${canAccessModule("pharmacy")? `<div class="list-row" id="rowPharmacy"><span class="row-ico">${icon('pill',18)}</span><span class="txt">Pharmacy</span><span class="meta">Products, stock &amp; billing</span><span class="chev">${icon('chevron',16)}</span></div>` : ""}
         ${canAccessModule("labcases")? `<div class="list-row" id="rowLabCases"><span class="row-ico">${icon('flask',18)}</span><span class="txt">Lab Cases</span><span class="meta">Track lab work by patient</span><span class="chev">${icon('chevron',16)}</span></div>` : ""}
+        ${canAccessModule("documents")? `<div class="list-row" id="rowDocuments"><span class="row-ico">${icon('folder',18)}</span><span class="txt">Clinic Documents</span><span class="meta">CEA, AERB, BMW, HSVP, DCI, degrees</span><span class="chev">${icon('chevron',16)}</span></div>` : ""}
         ${canAccessModule("maintenance")? `<div class="list-row" id="rowMaintenance"><span class="row-ico">${icon('wrench',18)}</span><span class="txt">Maintenance Register</span><span class="meta">Inverter, electrical, equipment service</span><span class="chev">${icon('chevron',16)}</span></div>` : ""}
         ${canAccessModule("reports")? `<div class="list-row" id="rowReports"><span class="row-ico">${icon('reports',18)}</span><span class="txt">Reports</span><span class="meta">Generate &amp; export PDF/Excel</span><span class="chev">${icon('chevron',16)}</span></div>` : ""}
         ${(!currentUserIsAdmin && canAccessModule("appointments"))? `<div class="list-row" id="rowOnlineAppts"><span class="row-ico">${icon('calendar',18)}</span><span class="txt">Online Appointments</span><span class="meta">Requests from your website</span><span class="chev">${icon('chevron',16)}</span></div>` : ""}
@@ -34934,6 +35464,7 @@ async function renderMore(){
   wire("rowPharmacy", ()=> goTo("pharmacy"));
   wire("rowLabCases", ()=> goTo("labcases"));
   wire("rowMaintenance", ()=> goTo("maintenance"));
+  wire("rowDocuments", ()=> goTo("documents"));
   wire("rowReports", ()=> goTo("reports"));
   wire("rowOnlineAppts", openOnlineAppointmentsListSheet);
   wire("rowDataImport", openScopedPatientImportSheet);
@@ -39561,6 +40092,8 @@ const ICON_PATHS = {
   sparkle: `<path d="M12 3.5l1.7 4.6 4.6 1.7-4.6 1.7L12 16.1l-1.7-4.6-4.6-1.7 4.6-1.7L12 3.5Z"/><path d="M18.5 15l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8Z"/><path d="M5.5 15.5l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5.5-1.3Z"/>`,
   pin: `<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.4"/>`,
   note: `<path d="M6 3.5h9l3.5 3.5V20a.5.5 0 0 1-.5.5H6a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z"/><path d="M14.5 3.5V7.5h4"/><path d="M8.5 12h7M8.5 15.5h5"/>`,
+  stop: `<rect x="6" y="6" width="12" height="12" rx="2"/>`,
+  folder: `<path d="M3.5 6.5a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v9.3a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z"/>`,
   cake: `<path d="M4 20h16v-7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7Z"/><path d="M4 15.5c1.3 1 2.7 1 4 0s2.7-1 4 0 2.7 1 4 0 2.7-1 4 0"/><path d="M12 11V8"/><path d="M12 5.2c.8.8.8 1.8 0 2.4-.8-.6-.8-1.6 0-2.4Z"/>`,
 };
 function icon(name, size){
