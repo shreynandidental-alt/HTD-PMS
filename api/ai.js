@@ -41,7 +41,7 @@ const cfToken = () => String(process.env.CF_AI_TOKEN || "").trim().replace(/^["'
 const cfReady = () => !!(cfToken() && CF_ACCOUNT);
 const claudeReady = () => !!process.env.ANTHROPIC_API_KEY;
 // Tasks where accuracy matters most go to Claude in "mix" mode.
-const CLINICAL_TASKS = new Set(["clinical_notes", "patient_summary", "rx_check", "exam_diagnosis"]);
+const CLINICAL_TASKS = new Set(["clinical_notes", "patient_summary", "rx_check", "exam_diagnosis", "chart_voice"]);
 
 function pickProvider(requested, task) {
   const cf = cfReady(), cl = claudeReady();
@@ -140,6 +140,22 @@ Rules:
 ${JSON_ONLY}
 Shape: {"diagnoses":[{"teeth":"","diagnosis":"","confidence":"high|medium|low","reason":""}],"differentials":[""],"investigations":[""],"redFlags":[""],"diagnosisText":""}`,
     user: (i) => `Patient: ${JSON.stringify(i.patient || {})}\nChief complaint: ${i.chiefComplaint || ""}\nTooth-wise findings: ${JSON.stringify(i.toothFindings || [])}\nObservations: ${i.observations || ""}\nInvestigations / results: ${i.investigations || ""}\nDentist's notes: ${i.notes || ""}`
+  },
+
+  chart_voice: {
+    max: 2000,
+    system: `You turn a dentist's spoken examination notes into dental chart entries for ${CLINIC}.
+The text is a speech-to-text transcript (Indian English, may mix Hindi words), so tooth numbers may be heard as words or with errors: "three six" / "thirty six" / "36" all mean tooth 36; "lower left first molar" means 36; "upper right central" means 11. Use FDI two-digit numbering only (11-18, 21-28, 31-38, 41-48; primary 51-55, 61-65, 71-75, 81-85).
+Rules:
+- One entry per finding. Teeth that share the same finding and the same advised treatment go in one entry.
+- examination: pick the closest label from the EXAMINATION OPTIONS list given (copy it exactly). If nothing fits, write a short standard term.
+- treatmentType: the treatment advised for those teeth, picking the closest name from the TREATMENT TYPES list (copy exactly). Empty string if none was advised.
+- notes: any extra detail said for that tooth (surface, depth, mobility grade, "patient wants to wait", etc.). Keep it short.
+- Never invent teeth, findings or treatments that were not said. If a tooth number is unclear, put your best reading and say "check tooth number" in notes.
+- generalNotes: anything said that is not about specific teeth (e.g. "generalised calculus, poor oral hygiene, advised scaling").
+${JSON_ONLY}
+Shape: {"entries":[{"teeth":[36],"examination":"","treatmentType":"","notes":""}],"generalNotes":""}`,
+    user: (i) => `EXAMINATION OPTIONS: ${JSON.stringify(i.examOptions || [])}\nTREATMENT TYPES: ${JSON.stringify(i.treatmentTypes || [])}\nPatient: ${JSON.stringify(i.patient || {})}\nDentist's spoken notes (transcript):\n${i.transcript || ""}`
   },
 
   patient_summary: {
