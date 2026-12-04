@@ -7995,9 +7995,9 @@ async function resolveOnlineApptReminder(reminderId, mode){
     if(booking){ await markOnlineBookingBooked(booking); await prefillAppointmentFromOnlineBooking(booking); }
     else showToast("This request no longer exists");
   }
-  if(booking && mode==="delete") await dbDelete("onlineBookings", booking.id).catch(()=>{});
+  if(booking && mode==="delete") await softDeleteOnlineBooking(booking.id, "Reminder delete").catch(()=>{});
   await dbDelete("reminders", r.id).catch(()=>{});
-  if(mode==="delete") showToast("Request deleted");
+  if(mode==="delete") showToast("Moved to History");
   if(currentPage==="home") renderHome();
 }
 
@@ -11822,7 +11822,7 @@ async function dedupeOnlineBookings(){
   const notifiedIds = new Set(existingNotifs.filter(n=>n.type==="online_booking" && n.relatedId).map(n=>n.relatedId));
   const groups = {};
   for(const b of all){
-    if(b.duplicateOf) continue;
+    if(b.duplicateOf || b.deleted) continue;
     const key = (b.phone||"")+"|"+(b.date||"")+"|"+(b.time||"")+"|"+(b.reason||"")+"|"+(b.clinicLocation||"");
     (groups[key] = groups[key]||[]).push(b);
   }
@@ -11940,8 +11940,10 @@ async function checkForNewOnlineBookings(){
     refreshNotificationBell();
   }
   for(const b of allBookings){
-    if(b.duplicateOf) continue;
-    if(alreadyNotifiedIds.has(b.id)){
+    if(b.duplicateOf || b.deleted || b.handled) continue;
+    // Already notified once (its bell entry may since have been cleared by
+    // "mark as read") - never pop the same request up again.
+    if(alreadyNotifiedIds.has(b.id) || b.processed){
       if(!b.processed){ b.processed = true; await dbPut("onlineBookings", b).catch(()=>{}); }
       continue;
     }
@@ -12057,16 +12059,32 @@ function wireNewBookingPopupCards(wrap, bookings){
           message: `Hi ${b.name||""}, thanks for requesting an appointment with us! Could you let us know a convenient date/time and we'll get you booked in?`
         });
       }else if(action==="delete"){
-        if(!confirm("Delete this appointment request?")) return;
-        await dbDelete("onlineBookings", b.id).catch(()=>{});
-        await markOnlineBookingNotificationRead(b.id);
+        if(!confirm("Remove this request from the list? It stays saved in Online Appointments › History.")) return;
+        await softDeleteOnlineBooking(b.id, "Popup delete").catch(()=>{});
         const card = wrap.querySelector(`[data-nbcard="${id}"]`);
         if(card) card.remove();
-        showToast("Request deleted");
+        showToast("Moved to History");
         closeIfEmpty();
       }
     });
   });
+}
+
+// "Delete" on an online request never erases it: the request is archived
+// (deleted:true) so it drops out of the Requests list but stays in
+// Online Appointments › History, where it can be restored.
+async function softDeleteOnlineBooking(id, why){
+  const all = await window.__fb.getAll("onlineBookings");
+  const b = all.find(x=>x.id===id);
+  if(!b) return { ok:false, reason:"Request not found" };
+  b.deleted = true; b.deletedAt = nowIso(); b.deletedVia = why||"Delete";
+  await dbPut("onlineBookings", b);
+  const reminders = await dbGetAll("reminders").catch(()=>[]);
+  const rem = reminders.find(r=>r.caseId===id && r.type==="Online Appointment");
+  if(rem) await dbDelete("reminders", rem.id).catch(()=>{});
+  await markOnlineBookingNotificationRead(id);
+  logActivity("Moved online appointment request to history: "+(b.name||"Patient")+" ("+(why||"Delete")+")");
+  return { ok:true };
 }
 
 // Online requests are never deleted automatically. Converting one into an
@@ -12520,20 +12538,22 @@ async function openRequestApptButtonSheet(){
 // two don't get tangled together.
 async function openOnlineAppointmentsListSheet(){
   await dedupeOnlineBookings().catch(()=>{});
-  const allReq = (await dbGetAll("onlineBookings")).filter(b=>!b.duplicateOf).sort((a,b)=> new Date(b.createdAt||0)-new Date(a.createdAt||0));
+  const everyReq = (await dbGetAll("onlineBookings")).filter(b=>!b.duplicateOf).sort((a,b)=> new Date(b.createdAt||0)-new Date(a.createdAt||0));
+  const allReq = everyReq.filter(b=>!b.deleted);
   const spamReq = allReq.filter(b=> isSpamBooking(b));
   const requests = allReq.filter(b=> !isSpamBooking(b));
   openSheet(`
     <button class="sheet-close" onclick="closeSheetOrReturn()">${icon('close',18)}</button>
     <h2>Online Appointments</h2>
-    <p style="margin-bottom:8px;">Every appointment request from your websites (Healing Touch &amp; Bubbles Dental) and from WhatsApp. Requests stay here until you delete them — nothing is removed automatically.</p>
+    <p style="margin-bottom:8px;">Every appointment request from your websites (Healing Touch &amp; Bubbles Dental) and from WhatsApp. Delete only clears a request from this list — every request ever received stays in History.</p>
+    <button class="btn btn-outline btn-block" id="btnOaHistory" style="margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:6px;">${icon('calendar',15)} History — all online bookings (${everyReq.filter(b=>!isSpamBooking(b)).length})</button>
     ${requests.length? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;font-size:12.5px;">
       <span class="status-pill" style="background:var(--green-mist,#E4F2ED);color:var(--green);">${requests.filter(b=>!b.handled).length} new</span>
       <span class="status-pill" style="background:var(--grey-light);color:var(--charcoal-2);">${requests.filter(b=>b.handled).length} booked</span>
       <span class="status-pill" style="background:var(--grey-light);color:var(--charcoal-2);">${requests.filter(b=>/whatsapp/i.test(b.source||"")).length} from WhatsApp</span>
     </div>`:""}
     ${requests.length? `
-      <p style="margin:0 0 10px;color:var(--grey);font-size:12px;">Swipe a card left to delete it.</p>
+      <p style="margin:0 0 10px;color:var(--grey);font-size:12px;">Swipe a card left to clear it from this list (it stays in History).</p>
       <button class="btn btn-block" id="btnOaDeleteAll" style="margin-bottom:10px;color:var(--red);border:1px solid var(--red);background:none;">${icon('trash',15)} Delete All</button>
       <details style="margin-bottom:14px;">
         <summary style="font-size:12px;color:var(--grey);cursor:pointer;">If Delete says "couldn't be removed" — read this</summary>
@@ -12580,15 +12600,16 @@ async function openOnlineAppointmentsListSheet(){
     openOnlineAppointmentsListSheet();
   };
   wireOnlineApptCardActions(requests);
+  document.getElementById("btnOaHistory").onclick = ()=> openOnlineBookingHistorySheet();
   const deleteAllBtn = document.getElementById("btnOaDeleteAll");
   if(deleteAllBtn){
     deleteAllBtn.onclick = async ()=>{
       // Re-read fresh rather than trusting the list captured when this
       // screen opened, so anything that's arrived since (a new website
       // submission, for instance) gets caught too.
-      const current = (await dbGetAll("onlineBookings")).filter(b=>!b.duplicateOf && !isSpamBooking(b));
+      const current = (await dbGetAll("onlineBookings")).filter(b=>!b.duplicateOf && !b.deleted && !isSpamBooking(b));
       if(!current.length){ showToast("Nothing to delete"); return; }
-      if(!confirm(`Delete all ${current.length} appointment request${current.length>1?'s':''}? This can't be undone.`)) return;
+      if(!confirm(`Clear all ${current.length} appointment request${current.length>1?'s':''} from this list? They stay saved in History.`)) return;
       let failCount = 0;
       let firstFailReason = "";
       for(const b of current){
@@ -12596,7 +12617,7 @@ async function openOnlineAppointmentsListSheet(){
         if(!result.ok){ failCount++; if(!firstFailReason) firstFailReason = result.reason; }
       }
       if(failCount===0){
-        showToast("All requests deleted");
+        showToast("Cleared — all requests are in History");
       }else{
         alert(`${current.length-failCount} of ${current.length} deleted.\n\n${failCount} couldn't be removed.\n\nReason: ${firstFailReason}\n\nThis is a permissions setting on your Firebase project, not something fixable by re-downloading the app file — see the note in Online Appointments for the fix.`);
       }
@@ -12693,27 +12714,8 @@ function wireSwipeToDelete(root, onDelete){
 // means actually deleted, and any real failure surfaces instead of being
 // silently swallowed.
 async function deleteOnlineBookingVerified(id){
-  try{
-    await dbDelete("onlineBookings", id);
-  }catch(e){
-    console.error("deleteOnlineBookingVerified: delete call failed for", id, e);
-    return { ok:false, reason: (e && (e.code || e.message)) ? (e.code||"")+" "+(e.message||"") : "Delete call failed" };
-  }
-  try{
-    const stillThere = (await dbGetAll("onlineBookings")).some(b=>b.id===id);
-    if(stillThere){
-      console.error("deleteOnlineBookingVerified: delete call succeeded but", id, "is still present — likely a Firestore rules issue");
-      return { ok:false, reason: "Delete didn't take effect — likely a Firestore permissions rule blocking it" };
-    }
-  }catch(e){
-    console.error("deleteOnlineBookingVerified: couldn't verify delete of", id, e);
-    return { ok:false, reason: "Couldn't confirm the delete — "+(e && e.message ? e.message : "connection issue") };
-  }
-  const reminders = await dbGetAll("reminders").catch(()=>[]);
-  const rem = reminders.find(r=>r.caseId===id && r.type==="Online Appointment");
-  if(rem) await dbDelete("reminders", rem.id).catch(()=>{});
-  await markOnlineBookingNotificationRead(id);
-  return { ok:true };
+  try{ return await softDeleteOnlineBooking(id, "Delete"); }
+  catch(e){ console.error("deleteOnlineBookingVerified", id, e); return { ok:false, reason: (e && (e.code||e.message)) || "Couldn't save" }; }
 }
 
 function wireOnlineApptCardActions(requests){
@@ -12750,18 +12752,89 @@ function wireOnlineApptCardActions(requests){
   });
   document.querySelectorAll("[data-oadelete]").forEach(btn=>{
     btn.onclick = async ()=>{
-      if(!confirm("Delete this appointment request?")) return;
+      if(!confirm("Remove this request from the list? It stays saved in History.")) return;
       const b = requests.find(x=>x.id===btn.dataset.oadelete);
       if(!b) return;
       const result = await deleteOnlineBookingVerified(b.id);
       if(result.ok){
-        showToast("Request deleted");
+        showToast("Moved to History");
       }else{
         alert("Couldn't delete that request.\n\nReason: "+result.reason);
       }
       openOnlineAppointmentsListSheet();
     };
   });
+}
+
+
+// ---- Online bookings History ----
+// Every request ever received (website, Bubbles, WhatsApp) - new, booked or
+// removed from the list - newest first, searchable, with the appointment it
+// turned into when one can be matched (same phone, booked after the request).
+// Requests that were permanently erased before archiving existed are
+// rebuilt, as far as possible, from their bell notification.
+async function openOnlineBookingHistorySheet(query){
+  const [bookingsAll, notifs, patients, appts] = await Promise.all([
+    dbGetAll("onlineBookings"), dbGetAll("notifications").catch(()=>[]), dbGetAll("patients"), dbGetAll("appointments")
+  ]);
+  const ids = new Set(bookingsAll.map(b=>b.id));
+  const rows = bookingsAll.filter(b=>!b.duplicateOf && !isSpamBooking(b)).map(b=>Object.assign({}, b));
+  notifs.filter(n=>n.type==="online_booking" && n.relatedId && !ids.has(n.relatedId)).forEach(n=>{
+    const name = String(n.title||"").replace(/^New (Appointment Request|Online Booking):\s*/i,"").trim();
+    rows.push({ id: n.relatedId, name, recovered: true, createdAt: n.createdAt, note: n.message||"" });
+  });
+  rows.sort((a,b)=> new Date(b.createdAt||0)-new Date(a.createdAt||0));
+  const last10 = v=> String(v||"").replace(/\D/g,"").slice(-10);
+  const findAppt = r=>{
+    const ph = last10(r.phone);
+    const nm = String(r.name||"").trim().toLowerCase();
+    const pts = patients.filter(p=> (ph && last10(p.mobile)===ph) || (!ph && nm && String(p.name||"").trim().toLowerCase()===nm));
+    if(!pts.length) return null;
+    const pIds = new Set(pts.map(p=>p.id));
+    const since = r.createdAt ? new Date(r.createdAt).getTime() - 86400000 : 0;
+    const list = appts.filter(a=> pIds.has(a.patientId) && (!a.createdAt || new Date(a.createdAt).getTime()>=since))
+      .sort((a,b)=> String(a.date+a.startTime).localeCompare(String(b.date+b.startTime)));
+    return list[0] || null;
+  };
+  const q = String(query||"").trim().toLowerCase();
+  const shown = rows.filter(r=> !q || (String(r.name||"")+" "+String(r.phone||"")+" "+String(r.reason||"")+" "+String(r.source||"")).toLowerCase().includes(q));
+  const fmt = v=> v? new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}) : "—";
+  const statusOf = r=> r.recovered ? ["Erased earlier — rebuilt from notification","#F4E8FF","#7A3DB8"]
+    : r.deleted ? ["Removed from list "+fmt(r.deletedAt),"#FDECEC","var(--red)"]
+    : r.handled ? [r.handled+(r.handledAt? " · "+fmt(r.handledAt):""),"var(--green)","#fff"]
+    : ["New","#FFF4E0","#9A6B22"];
+  openSheet(`
+    <button class="sheet-close" onclick="openOnlineAppointmentsListSheet()">${icon('close',18)}</button>
+    <h2>Online Bookings — History</h2>
+    <p style="margin-bottom:8px;color:var(--grey);font-size:12.5px;">All ${rows.length} online request${rows.length===1?"":"s"} received, including ones booked or removed from the list.</p>
+    <div class="field"><input id="obhSearch" placeholder="Search name, phone, reason…" value="${escapeAttr(query||"")}"></div>
+    ${shown.length? shown.map(r=>{
+      const st = statusOf(r); const ap = findAppt(r);
+      return `<div class="note-card" style="margin-bottom:10px;">
+        <div class="note-head"><b>${escapeHtml(r.name||"Unknown")}${r.age? " · Age "+escapeHtml(String(r.age)):""}</b><span class="status-pill" style="background:${st[1]};color:${st[2]};">${escapeHtml(st[0])}</span></div>
+        ${r.phone? `<div class="note-meta">${escapeHtml(r.phone)}${r.email?" · "+escapeHtml(r.email):""}</div>`:""}
+        ${r.recovered? `<div class="note-meta">${escapeHtml(r.note)}</div>` : `<div class="note-meta">${escapeHtml(onlineBookingSourceLabel(r))}${r.clinicLocation? " · "+escapeHtml(r.clinicLocation):""}</div>
+        <div class="note-meta">${r.time?"Requested slot":"Preferred date"}: ${r.date? new Date(r.date).toLocaleDateString():"Not specified"}${r.time? " at "+escapeHtml(String(r.time)):""}</div>
+        ${r.reason? `<div class="note-meta">Reason: ${escapeHtml(r.reason)}</div>`:""}`}
+        <div class="note-meta" style="color:var(--grey);">Submitted ${r.createdAt? new Date(r.createdAt).toLocaleString():"—"}</div>
+        ${ap? `<div class="note-meta" style="margin-top:4px;color:var(--green);font-weight:600;">${icon('calendar',12)} Appointment: ${fmt(ap.date)}${ap.startTime? " at "+escapeHtml(ap.startTime):""} · ${escapeHtml(ap.status||"")}</div>` : ""}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+          ${r.deleted? `<button class="btn btn-outline btn-sm" data-obhrestore="${r.id}">Restore to list</button>`:""}
+          ${r.phone? `<button class="btn btn-outline btn-sm" data-obhcall="${r.id}">${icon('phone',13)} Call</button>`:""}
+        </div>
+      </div>`;
+    }).join("") : `<div class="empty-card"><b>${q? "No match":"No online bookings yet"}</b>${q? "Try another name or number.":""}</div>`}
+  `);
+  const se = document.getElementById("obhSearch");
+  let tmr; se.oninput = ()=>{ clearTimeout(tmr); tmr = setTimeout(()=>{ const v=se.value; openOnlineBookingHistorySheet(v).then(()=>{ const n=document.getElementById("obhSearch"); if(n){ n.focus(); n.setSelectionRange(v.length,v.length);} }); }, 350); };
+  document.querySelectorAll("[data-obhrestore]").forEach(btn=> btn.onclick = async ()=>{
+    const b = bookingsAll.find(x=>x.id===btn.dataset.obhrestore); if(!b) return;
+    b.deleted = false; b.deletedAt = null; b.restoredAt = nowIso();
+    await dbPut("onlineBookings", b);
+    showToast("Restored to Online Appointments");
+    openOnlineBookingHistorySheet(se.value);
+  });
+  document.querySelectorAll("[data-obhcall]").forEach(btn=> btn.onclick = ()=>{ const r = rows.find(x=>x.id===btn.dataset.obhcall); if(r) callNumber(r.phone, r.name); });
 }
 
 async function openOnlineBookingSettingsSheet(){
@@ -29756,16 +29829,27 @@ async function openNewTreatmentSheet(patient, tabBody, patientId, prefill, templ
     });
     const totalEl = document.getElementById("ntTotal");
     document.getElementById("ntOverallWrap").style.display = blocks.length>1 ? "" : "none";
+    // Total is shown for a single treatment too (cost × qty − discount),
+    // with the overall-discount row only when 2+ treatments are entered.
+    totalEl.style.display = "flex";
+    const sub = blocks.reduce((t,b)=>t+blockNet(b),0);
+    const od = blocks.length>1 ? ntOverallDiscountAmt(sub) : 0;
     if(blocks.length>1){
-      totalEl.style.display = "flex";
-      const sub = blocks.reduce((t,b)=>t+blockNet(b),0);
-      const od = ntOverallDiscountAmt(sub);
       document.getElementById("ntTotalLbl").textContent = blocks.length+" treatments · Subtotal";
-      document.getElementById("ntSubVal").textContent = finMoney(sub, cur);
-      document.getElementById("ntOdRow").style.display = od>0 ? "flex" : "none";
-      document.getElementById("ntOdVal").textContent = "− "+finMoney(od, cur);
-      document.getElementById("ntTotalVal").textContent = finMoney(sub-od, cur);
-    }else totalEl.style.display = "none";
+    }else{
+      const b0 = blocks[0];
+      const q = b0 ? (parseFloat(b0.querySelector(".nt-qty").value)||1) : 1;
+      const f = b0 ? (parseFloat(b0.querySelector(".nt-fee").value)||0) : 0;
+      document.getElementById("ntTotalLbl").textContent = q>1 ? "Cost ("+q+" × "+finMoney(f,cur)+")" : "Treatment cost";
+      document.getElementById("ntSubVal").textContent = finMoney(q*f, cur);
+    }
+    if(blocks.length>1) document.getElementById("ntSubVal").textContent = finMoney(sub, cur);
+    const b0d = blocks.length===1 ? Math.max(0, (parseFloat(blocks[0].querySelector(".nt-qty").value)||1)*(parseFloat(blocks[0].querySelector(".nt-fee").value)||0) - sub) : 0;
+    document.getElementById("ntOdRow").style.display = (od>0 || b0d>0.001) ? "flex" : "none";
+    document.getElementById("ntOdRow").firstElementChild.textContent = blocks.length>1 ? "Overall Discount" : "Discount";
+    document.getElementById("ntOdVal").textContent = "− "+finMoney(blocks.length>1? od : b0d, cur);
+    document.getElementById("ntTotalVal").textContent = finMoney(sub-od, cur);
+    document.getElementById("ntTotalVal").previousElementSibling.textContent = "Total Treatment Cost";
   }
   function wireBlock(blk){
     blk.dataset.tooth = "";
@@ -34499,47 +34583,91 @@ async function printReceipt(payment, invoice, patient, cur, claim){
 }
 
 // ---- Payment to be Made (simple due tracker, separate from formal Invoices) ----
+// One record per treatment. A record holds every "payment to be made" for
+// that treatment as parts[] (e.g. ₹5,000 today, ₹3,000 next sitting), and
+// every amount collected against it as payments[]. amountDue is always the
+// sum of the parts, so reports and balances keep working as before. Older
+// records have no parts[]: their single amountDue/dueDate is read as one part.
+function dueParts(due){
+  if(Array.isArray(due.parts) && due.parts.length) return due.parts;
+  return [{ id: "legacy", date: due.dueDate || toDateKey(new Date(due.createdAt||Date.now())), amount: Number(due.amountDue)||0, notes: "" }];
+}
+function syncDueTotals(due){
+  const parts = dueParts(due);
+  due.parts = parts.map(p=> p.id==="legacy" ? Object.assign({}, p, {id: uid("duepart")}) : p);
+  due.amountDue = Math.round(due.parts.reduce((s,p)=> s+(Number(p.amount)||0), 0)*100)/100;
+  due.dueDate = due.parts.map(p=>p.date||"").sort().pop() || due.dueDate || toDateKey(new Date());
+  return due;
+}
 function computeDueStatus(due){
   const paid = (due.payments||[]).reduce((s,p)=>s+Number(p.amount||0),0);
   const balance = Number(due.amountDue||0) - paid;
   const status = balance<=0.001 ? "Paid" : (paid>0 ? "Partially Paid" : "Pending");
   return {paid, balance: Math.max(0,balance), status};
 }
+function dueTitle(due){
+  if(due.treatment && due.treatment.label) return due.treatment.label;
+  return due.notes || "Payment to be Made";
+}
+const dueDateKey = v=> v ? toDateKey(new Date(v)) : "";
+const dueDateFmt = v=> v ? new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}) : "—";
+
+// Treatments of this patient that a payment can be linked to.
+async function dueTreatmentOptions(patient){
+  const plans = (await dbGetAll("treatmentPlans")).filter(p=>p.patientId===patient.id);
+  const out = [];
+  plans.forEach(pl=> (pl.items||[]).forEach(it=>{
+    if(!it.treatment || it.status==="Cancelled") return;
+    const label = it.treatment+(it.tooth? " (Tooth "+it.tooth+")" : "");
+    out.push({ planId: pl.id, itemId: it.id, label, cost: rptItemNet(it), date: it.treatmentDate||pl.createdDate||"", status: it.status||"" });
+  }));
+  return out.sort((a,b)=> String(b.date).localeCompare(String(a.date)));
+}
 
 async function openPaymentDueListSheet(patient){
   const cur = await finCurrency();
   const dues = (await dbGetAll("paymentsDue")).filter(d=>d.patientId===patient.id).sort((a,b)=> (b.dueDate||"").localeCompare(a.dueDate||""));
   const totalPending = dues.reduce((s,d)=> s + computeDueStatus(d).balance, 0);
+  const today = toDateKey(new Date());
   openSheet(`
     <button class="sheet-close" onclick="closeSheetOrReturn()">${icon('close',18)}</button>
     <h2>Payment to be Made — ${escapeHtml(patient.name)}</h2>
     ${totalPending>0.001? `<div class="warn-banner"><b>Total Pending:</b> ${finMoney(totalPending,cur)}</div>` : ""}
-    <button class="btn btn-primary btn-block" id="btnAddPaymentDue" style="margin-bottom:14px;">+ Add Payment to be Made Today</button>
+    <button class="btn btn-primary btn-block" id="btnAddPaymentDue" style="margin-bottom:14px;display:flex;align-items:center;justify-content:center;gap:6px;">${icon('plus',16)} New Payment for a Treatment</button>
     ${dues.length? dues.map(d=>{
       const st = computeDueStatus(d);
-      const payments = (d.payments||[]).slice().sort((a,b)=> new Date(b.date)-new Date(a.date));
+      const parts = dueParts(d).slice().sort((a,b)=> String(a.date).localeCompare(String(b.date)));
+      const payments = (d.payments||[]).slice().sort((a,b)=> String(a.date).localeCompare(String(b.date)));
+      const cost = d.treatment && d.treatment.cost ? Number(d.treatment.cost) : 0;
       return `
         <div class="note-card" data-due="${d.id}">
           <div class="note-head">
-            <b>${d.dueDate? new Date(d.dueDate).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):"—"}</b>
+            <b>${escapeHtml(dueTitle(d))}</b>
             <span class="status-pill ${st.status==='Paid'?'st-Completed':(st.status==='Partially Paid'?'st-Confirmed':'st-Cancelled')}">${st.status}</span>
           </div>
-          <div style="font-size:13px;color:var(--charcoal-2);margin-bottom:4px;">Amount Due: <b>${finMoney(d.amountDue,cur)}</b> · Paid: <b>${finMoney(st.paid,cur)}</b> · Balance: <b>${finMoney(st.balance,cur)}</b></div>
-          ${d.notes? `<div style="font-size:12.5px;color:var(--grey);margin-bottom:8px;">${escapeHtml(d.notes)}</div>`:""}
-          ${payments.length? `<div style="margin-top:6px;">
-            ${payments.map(p=>`<div style="font-size:12px;color:var(--grey);padding:3px 0;border-top:1px solid var(--off-white);">${new Date(p.date).toLocaleDateString()} — ${finMoney(p.amount,cur)} (${escapeHtml(p.mode||"")})</div>`).join("")}
-          </div>`:""}
+          ${cost? `<div style="font-size:12.5px;color:var(--grey);margin-bottom:4px;">Total treatment cost: <b>${finMoney(cost,cur)}</b></div>`:""}
+          <div style="font-size:13px;color:var(--charcoal-2);margin-bottom:6px;">To be made: <b>${finMoney(d.amountDue,cur)}</b> · Collected: <b>${finMoney(st.paid,cur)}</b> · Balance: <b>${finMoney(st.balance,cur)}</b></div>
+          ${d.treatment && d.notes? `<div style="font-size:12.5px;color:var(--grey);margin-bottom:6px;">${escapeHtml(d.notes)}</div>`:""}
+          <div style="border-top:1px solid var(--off-white);padding-top:4px;">
+            ${parts.map((p,i)=>`<div style="font-size:12.5px;padding:3px 0;display:flex;justify-content:space-between;gap:8px;"><span>Part ${i+1} to be made · ${dueDateFmt(p.date)}${dueDateKey(p.date)===today?' <b style="color:var(--green);">(today)</b>':''}${p.notes? ' — '+escapeHtml(p.notes):''}</span><b>${finMoney(p.amount,cur)}</b></div>`).join("")}
+            ${payments.map(p=>`<div style="font-size:12px;color:var(--green);padding:3px 0;display:flex;justify-content:space-between;gap:8px;"><span>✓ Collected · ${dueDateFmt(p.date)} (${escapeHtml(p.mode||"")})</span><b>${finMoney(p.amount,cur)}</b></div>`).join("")}
+          </div>
           <div class="quick-icon-row" style="margin-top:10px;">
             ${st.balance>0.001? `<button class="qbtn" data-recordpmt="${d.id}">${icon('wallet',16)}Record Payment</button>`:""}
+            <button class="qbtn" data-addpart="${d.id}">${icon('plus',16)}Add Part Payment</button>
+            <button class="qbtn" data-printdue="${d.id}">${icon('print',16)}Print</button>
             <button class="qbtn" data-editdue="${d.id}">${icon('edit',16)}Edit</button>
             <button class="qbtn danger" data-deldue="${d.id}">${icon('trash',16)}Delete</button>
           </div>
         </div>
       `;
-    }).join("") : `<div class="empty-card"><b>Nothing logged yet</b>Add today's expected payment to start tracking it here.</div>`}
+    }).join("") : `<div class="empty-card"><b>Nothing logged yet</b>Tap "+ New Payment for a Treatment" to add today's expected payment.</div>`}
   `);
+  patientForDueForm = patient;
   document.getElementById("btnAddPaymentDue").onclick = ()=> openPaymentDueForm(patient, null);
   document.querySelectorAll("[data-editdue]").forEach(el=> el.onclick = ()=> openPaymentDueForm(patient, el.dataset.editdue));
+  document.querySelectorAll("[data-addpart]").forEach(el=> el.onclick = ()=> openDuePartForm(patient, el.dataset.addpart));
+  document.querySelectorAll("[data-printdue]").forEach(el=> el.onclick = ()=> printPaymentDueSlip(patient, el.dataset.printdue));
   document.querySelectorAll("[data-recordpmt]").forEach(el=> el.onclick = ()=> openRecordDuePaymentSheet(patient, el.dataset.recordpmt));
   document.querySelectorAll("[data-deldue]").forEach(el=> el.onclick = async ()=>{
     if(!confirm("Delete this payment-due record? Its payment history will be lost.")) return;
@@ -34551,53 +34679,154 @@ async function openPaymentDueListSheet(patient){
   });
 }
 
+async function afterDueSaved(patient, dueId, msg){
+  showToast(msg||"Saved");
+  if(currentPage==="patientProfile" && profilePatientId===patient.id) renderPatientProfileSheet(patient.id);
+  openPaymentDueListSheet(patient);
+}
+
+// New payment (picks the treatment) or edit an existing record.
+// A new payment for a treatment that already has a record is added to that
+// record as another part, so all of a treatment's payments stay together.
 async function openPaymentDueForm(patient, dueId){
-  let due;
+  const cur = await finCurrency();
+  const allDues = (await dbGetAll("paymentsDue")).filter(d=>d.patientId===patient.id);
+  const opts = await dueTreatmentOptions(patient);
+  let due = null;
   if(dueId){
-    due = (await dbGetAll("paymentsDue")).find(x=>x.id===dueId);
+    due = allDues.find(x=>x.id===dueId);
     if(!due){ showToast("Not found"); return; }
-  }else{
-    due = { id: uid("due"), patientId: patient.id, dueDate: toDateKey(new Date()), amountDue:"", notes:"", payments:[], createdAt: nowIso() };
   }
-  const isEdit = !!dueId;
+  const isEdit = !!due;
+  const linkedItem = isEdit && due.treatment ? due.treatment.itemId : "";
+  const optHtml = `<option value="">— Other / not linked to a treatment —</option>`+opts.map(o=>{
+    const has = allDues.find(d=> d.treatment && d.treatment.itemId===o.itemId && (!isEdit || d.id!==due.id));
+    return `<option value="${o.itemId}" ${o.itemId===linkedItem?'selected':''}>${escapeHtml(o.label)} · ${finMoney(o.cost,cur)}${has?' · has payments':''}</option>`;
+  }).join("");
+  const parts = isEdit ? dueParts(due).slice().sort((a,b)=> String(a.date).localeCompare(String(b.date))) : [];
   openSheet(`
     <button class="sheet-close" onclick="openPaymentDueListSheet(patientForDueForm)">${icon('close',18)}</button>
-    <h2>${isEdit?"Edit Payment Due":"Payment to be Made"}</h2>
-    <div class="field-row">
-      <div class="field"><label>Amount Due</label><input id="pdAmount" type="number" min="0" step="0.01" value="${escapeAttr(due.amountDue)}"></div>
-      <div class="field"><label>Date</label><input id="pdDate" type="date" value="${due.dueDate}"></div>
-    </div>
-    <div class="field"><label>Notes</label><input id="pdNotes" value="${escapeAttr(due.notes)}" placeholder="e.g. Balance for crown treatment"></div>
+    <h2>${isEdit?"Edit Payment to be Made":"New Payment for a Treatment"}</h2>
+    <div class="field"><label>Treatment</label><select id="pdTreatment">${optHtml}</select></div>
+    <div id="pdHint" style="font-size:12.5px;color:var(--grey);margin:-4px 0 10px;"></div>
+    ${isEdit? `
+      <div class="section-title">Parts to be made</div>
+      ${parts.map((p,i)=>`
+        <div class="field-row pd-part" data-pid="${p.id}">
+          <div class="field"><label>Part ${i+1} amount</label><input type="number" min="0" step="0.01" class="pd-pamt" value="${escapeAttr(p.amount)}"></div>
+          <div class="field"><label>Date</label><input type="date" class="pd-pdate" value="${dueDateKey(p.date)}"></div>
+        </div>`).join("")}
+      <p style="font-size:12px;color:var(--grey);margin:-4px 0 10px;">Set a part's amount to 0 to remove it.</p>
+    ` : `
+      <div class="field-row">
+        <div class="field"><label>Amount to collect</label><input id="pdAmount" type="number" min="0" step="0.01"></div>
+        <div class="field"><label>Date</label><input id="pdDate" type="date" value="${toDateKey(new Date())}"></div>
+      </div>
+    `}
+    <div class="field"><label>Notes</label><input id="pdNotes" value="${escapeAttr(isEdit? (due.notes||"") : "")}" placeholder="e.g. Balance for crown treatment"></div>
     ${isEdit? `<button class="btn btn-outline btn-block" id="btnDeletePaymentDue" style="margin-bottom:8px;">Delete</button>`:""}
     <button class="btn btn-primary btn-block" id="btnSavePaymentDue">${isEdit?"Save Changes":"Save"}</button>
   `);
   patientForDueForm = patient;
+  const sel = document.getElementById("pdTreatment");
+  const existingFor = itemId=> itemId ? allDues.find(d=> d.treatment && d.treatment.itemId===itemId && (!isEdit || d.id!==due.id)) : null;
+  const refreshHint = ()=>{
+    const o = opts.find(x=>x.itemId===sel.value);
+    const ex = existingFor(sel.value);
+    const h = document.getElementById("pdHint");
+    if(!o){ h.innerHTML = ""; return; }
+    if(ex && !isEdit){
+      const st = computeDueStatus(ex);
+      h.innerHTML = `Treatment cost <b>${finMoney(o.cost,cur)}</b>. Already collected <b>${finMoney(st.paid,cur)}</b>, balance <b>${finMoney(st.balance,cur)}</b> — this will be added as a <b>part payment</b> under the same treatment.`;
+    }else{
+      h.innerHTML = `Treatment cost <b>${finMoney(o.cost,cur)}</b>.`;
+    }
+    const amt = document.getElementById("pdAmount");
+    if(amt && !amt.value){
+      const already = ex ? Number(ex.amountDue)||0 : 0;
+      const left = Math.max(0, o.cost - already);
+      if(left>0) amt.placeholder = "Up to "+finMoney(left,cur);
+    }
+  };
+  sel.onchange = refreshHint; refreshHint();
   document.getElementById("btnSavePaymentDue").onclick = async ()=>{
-    const amountDue = parseFloat(document.getElementById("pdAmount").value);
-    if(!amountDue || amountDue<=0){ showToast("Enter a valid amount"); return; }
-    const updated = Object.assign({}, due, {
-      amountDue,
-      dueDate: document.getElementById("pdDate").value || toDateKey(new Date()),
-      notes: document.getElementById("pdNotes").value.trim(),
-      updatedAt: nowIso()
-    });
-    await dbPut("paymentsDue", updated);
-    logActivity((isEdit?"Updated":"Added")+" a payment-due record for "+patient.name, {patientId:patient.id});
-    showToast("Saved");
-    if(currentPage==="patientProfile" && profilePatientId===patient.id) renderPatientProfileSheet(patient.id);
-    openPaymentDueListSheet(patient);
+    const o = opts.find(x=>x.itemId===sel.value) || null;
+    const notes = document.getElementById("pdNotes").value.trim();
+    const treatment = o ? { planId:o.planId, itemId:o.itemId, label:o.label, cost:o.cost } : null;
+    if(isEdit){
+      if(existingFor(sel.value)){ showToast("That treatment already has its own payment record — add a part payment there instead"); return; }
+      const newParts = [...document.querySelectorAll(".pd-part")].map(row=>({
+        id: row.dataset.pid==="legacy"? uid("duepart") : row.dataset.pid,
+        amount: parseFloat(row.querySelector(".pd-pamt").value)||0,
+        date: row.querySelector(".pd-pdate").value || toDateKey(new Date()),
+        notes: (dueParts(due).find(p=>p.id===row.dataset.pid)||{}).notes || ""
+      })).filter(p=>p.amount>0);
+      if(!newParts.length){ showToast("Enter at least one amount, or delete this record"); return; }
+      const updated = Object.assign({}, due, { treatment, notes, parts: newParts, updatedAt: nowIso() });
+      await dbPut("paymentsDue", syncDueTotals(updated));
+      logActivity("Updated a payment-due record for "+patient.name, {patientId:patient.id});
+      return afterDueSaved(patient, updated.id, "Saved");
+    }
+    const amount = parseFloat(document.getElementById("pdAmount").value);
+    if(!amount || amount<=0){ showToast("Enter a valid amount"); return; }
+    const date = document.getElementById("pdDate").value || toDateKey(new Date());
+    const ex = existingFor(sel.value);
+    if(ex){
+      syncDueTotals(ex);
+      ex.parts.push({ id: uid("duepart"), date, amount, notes });
+      ex.updatedAt = nowIso();
+      await dbPut("paymentsDue", syncDueTotals(ex));
+      logActivity("Added a part payment to be made ("+finMoney(amount,cur)+") for "+patient.name, {patientId:patient.id});
+      return afterDueSaved(patient, ex.id, "Added as part payment for "+o.label);
+    }
+    const nd = syncDueTotals({ id: uid("due"), patientId: patient.id, clinicId: patient.preferredClinicId||"", treatment, notes, dueDate: date, amountDue: amount, parts: [{ id: uid("duepart"), date, amount, notes:"" }], payments: [], createdAt: nowIso() });
+    await dbPut("paymentsDue", nd);
+    logActivity("Added a payment-due record for "+patient.name, {patientId:patient.id});
+    afterDueSaved(patient, nd.id, "Saved");
   };
   const delBtn = document.getElementById("btnDeletePaymentDue");
   if(delBtn) delBtn.onclick = async ()=>{
     if(!confirm("Delete this payment-due record?")) return;
     await dbDelete("paymentsDue", due.id);
     logActivity("Deleted a payment-due record for "+patient.name, {patientId:patient.id});
-    showToast("Deleted");
-    if(currentPage==="patientProfile" && profilePatientId===patient.id) renderPatientProfileSheet(patient.id);
-    openPaymentDueListSheet(patient);
+    afterDueSaved(patient, null, "Deleted");
   };
 }
 let patientForDueForm = null;
+
+// "+ Add Part Payment" on a treatment's card: another amount to be made
+// for the same treatment (e.g. the balance at the next sitting).
+async function openDuePartForm(patient, dueId){
+  const due = (await dbGetAll("paymentsDue")).find(x=>x.id===dueId);
+  if(!due){ showToast("Not found"); return; }
+  const cur = await finCurrency();
+  const st = computeDueStatus(due);
+  const cost = due.treatment && due.treatment.cost ? Number(due.treatment.cost) : 0;
+  const leftOfCost = cost ? Math.max(0, cost - (Number(due.amountDue)||0)) : 0;
+  openSheet(`
+    <button class="sheet-close" onclick="openPaymentDueListSheet(patientForDueForm)">${icon('close',18)}</button>
+    <h2>Add Part Payment</h2>
+    <p style="margin-bottom:10px;"><b>${escapeHtml(dueTitle(due))}</b><br>
+      ${cost? `Treatment cost ${finMoney(cost,cur)} · `:""}Collected so far ${finMoney(st.paid,cur)}${st.balance>0.001? ` · Still pending ${finMoney(st.balance,cur)}`:""}</p>
+    <div class="field-row">
+      <div class="field"><label>Amount to collect</label><input id="dpAmount" type="number" min="0" step="0.01" value="${leftOfCost>0? leftOfCost : ""}"></div>
+      <div class="field"><label>Date</label><input id="dpDate" type="date" value="${toDateKey(new Date())}"></div>
+    </div>
+    <div class="field"><label>Notes</label><input id="dpNotes" placeholder="Optional — e.g. 2nd sitting"></div>
+    <button class="btn btn-primary btn-block" id="btnSaveDuePart">Save Part Payment</button>
+  `);
+  patientForDueForm = patient;
+  document.getElementById("btnSaveDuePart").onclick = async ()=>{
+    const amount = parseFloat(document.getElementById("dpAmount").value);
+    if(!amount || amount<=0){ showToast("Enter a valid amount"); return; }
+    syncDueTotals(due);
+    due.parts.push({ id: uid("duepart"), date: document.getElementById("dpDate").value || toDateKey(new Date()), amount, notes: document.getElementById("dpNotes").value.trim() });
+    due.updatedAt = nowIso();
+    await dbPut("paymentsDue", syncDueTotals(due));
+    logActivity("Added a part payment to be made ("+finMoney(amount,cur)+") for "+patient.name, {patientId:patient.id});
+    afterDueSaved(patient, due.id, "Part payment added");
+  };
+}
 
 async function openRecordDuePaymentSheet(patient, dueId){
   const due = (await dbGetAll("paymentsDue")).find(x=>x.id===dueId);
@@ -34607,7 +34836,7 @@ async function openRecordDuePaymentSheet(patient, dueId){
   openSheet(`
     <button class="sheet-close" onclick="openPaymentDueListSheet(patientForDueForm)">${icon('close',18)}</button>
     <h2>Record Payment</h2>
-    <p>Balance remaining: <b>${finMoney(st.balance,cur)}</b></p>
+    <p><b>${escapeHtml(dueTitle(due))}</b><br>Balance remaining: <b>${finMoney(st.balance,cur)}</b></p>
     <div class="field-row">
       <div class="field"><label>Amount</label><input id="rdpAmount" type="number" min="0" step="0.01" value="${st.balance}"></div>
       <div class="field"><label>Date</label><input id="rdpDate" type="date" value="${toDateKey(new Date())}"></div>
@@ -34615,9 +34844,10 @@ async function openRecordDuePaymentSheet(patient, dueId){
     <div class="field"><label>Payment Mode</label><select id="rdpMode">${FIN_PAYMENT_MODES.map(m=>`<option value="${m}">${m}</option>`).join("")}</select></div>
     <div class="field"><label>Notes</label><input id="rdpNotes" placeholder="Optional"></div>
     <button class="btn btn-primary btn-block" id="btnSaveDuePayment">Save Payment</button>
+    <button class="btn btn-outline btn-block" id="btnSaveDuePaymentPrint" style="margin-top:8px;">${icon('print',15)} Save &amp; Print</button>
   `);
   patientForDueForm = patient;
-  document.getElementById("btnSaveDuePayment").onclick = async ()=>{
+  const save = async (print)=>{
     const amount = parseFloat(document.getElementById("rdpAmount").value);
     if(!amount || amount<=0){ showToast("Enter a valid amount"); return; }
     due.payments = due.payments||[];
@@ -34628,10 +34858,56 @@ async function openRecordDuePaymentSheet(patient, dueId){
     due.updatedAt = nowIso();
     await dbPut("paymentsDue", due);
     logActivity("Recorded a payment of "+finMoney(amount,cur)+" for "+patient.name, {patientId:patient.id});
-    showToast("Payment recorded");
-    if(currentPage==="patientProfile" && profilePatientId===patient.id) renderPatientProfileSheet(patient.id);
-    openPaymentDueListSheet(patient);
+    if(print) await printPaymentDueSlip(patient, due.id);
+    afterDueSaved(patient, due.id, "Payment recorded");
   };
+  document.getElementById("btnSaveDuePayment").onclick = ()=> save(false);
+  document.getElementById("btnSaveDuePaymentPrint").onclick = ()=> save(true);
+}
+
+// HTML for one treatment's payment record: today's amount to collect,
+// what was collected on earlier visits, and what's still left.
+function paymentDueBlockHtml(due, cur){
+  const today = toDateKey(new Date());
+  const st = computeDueStatus(due);
+  const parts = dueParts(due);
+  const pays = (due.payments||[]).slice().sort((a,b)=> String(a.date).localeCompare(String(b.date)));
+  const prevPays = pays.filter(p=> dueDateKey(p.date) < today);
+  const todayPays = pays.filter(p=> dueDateKey(p.date) === today);
+  const prevPaid = prevPays.reduce((s,p)=> s+(Number(p.amount)||0), 0);
+  const todayPaid = todayPays.reduce((s,p)=> s+(Number(p.amount)||0), 0);
+  const todayPart = parts.filter(p=> dueDateKey(p.date)===today).reduce((s,p)=> s+(Number(p.amount)||0), 0);
+  // Today's amount: what was set as today's part (less anything older still
+  // owed is added on top), or simply the open balance if nothing was set for today.
+  const owedBeforeToday = Math.max(0, parts.filter(p=> dueDateKey(p.date)<today).reduce((s,p)=> s+(Number(p.amount)||0),0) - prevPaid);
+  const toCollectToday = todayPart>0 ? todayPart + owedBeforeToday : st.balance + todayPaid;
+  const cost = due.treatment && due.treatment.cost ? Number(due.treatment.cost) : 0;
+  return `
+    <div style="border:1px solid #ddd;border-radius:8px;padding:10px 12px;margin-bottom:12px;">
+      <div style="font-weight:700;font-size:14px;margin-bottom:6px;">${escapeHtml(dueTitle(due))}</div>
+      ${cost? `<div class="row"><b>Total Treatment Cost</b>${finMoney(cost,cur)}</div>`:""}
+      ${prevPays.length? `
+        <div style="font-size:12px;font-weight:700;margin:8px 0 4px;">Payments collected earlier</div>
+        <table><thead><tr><th>Date</th><th>Mode</th><th style="text-align:right;">Amount</th></tr></thead><tbody>
+          ${prevPays.map(p=>`<tr><td>${new Date(p.date).toLocaleDateString()}</td><td>${escapeHtml(p.mode||"")}</td><td style="text-align:right;">${finMoney(p.amount,cur)}</td></tr>`).join("")}
+          <tr><td colspan="2"><b>Total collected earlier</b></td><td style="text-align:right;"><b>${finMoney(prevPaid,cur)}</b></td></tr>
+        </tbody></table>` : `<div class="row"><b>Collected earlier</b>${finMoney(0,cur)}</div>`}
+      <div class="row" style="font-size:15px;margin-top:8px;"><b>Today's Amount to Collect</b><b>${finMoney(toCollectToday,cur)}</b></div>
+      ${todayPaid>0? `<div class="row"><b>Collected Today</b>${finMoney(todayPaid,cur)} (${escapeHtml(todayPays.map(p=>p.mode).filter(Boolean).join(", "))})</div>`:""}
+      <div class="row"><b>Balance Remaining</b>${finMoney(st.balance,cur)}</div>
+      ${cost && cost-(prevPaid+todayPaid)>0.001 && Math.abs(cost-(prevPaid+todayPaid)-st.balance)>0.001? `<div class="row"><b>Left of Treatment Cost</b>${finMoney(Math.max(0,cost-prevPaid-todayPaid),cur)}</div>`:""}
+    </div>`;
+}
+
+async function printPaymentDueSlip(patient, dueId){
+  const due = (await dbGetAll("paymentsDue")).find(x=>x.id===dueId);
+  if(!due){ showToast("Not found"); return; }
+  const cur = await finCurrency();
+  const clinics = await dbGetAll("clinics");
+  const clinic = clinics.find(c=>c.id===patient.preferredClinicId);
+  const bodyHtml = paymentDueBlockHtml(due, cur);
+  printDocument({ title: "Payment to be Made", patient, clinic, docDate: new Date().toLocaleDateString(), bodyHtml, signHtml: await buildSignBlock(patient.treatingDoctor) });
+  logActivity("Printed payment-to-be-made slip for "+patient.name, {patientId:patient.id});
 }
 
 // ---- Patient Summary + central Print Center ----
@@ -34879,10 +35155,11 @@ async function printPatientSummary(patient, opts){
 
   if(opts.opdCard){
     const duesAll = (await dbGetAll("paymentsDue")).filter(d=>d.patientId===patient.id);
-    const pendingDues = duesAll.map(d=> Object.assign({}, d, computeDueStatus(d))).filter(d=> d.status!=="Paid");
+    const todayK = toDateKey(new Date());
+    const pendingDues = duesAll.map(d=> Object.assign({}, d, computeDueStatus(d))).filter(d=> d.status!=="Paid" || (d.payments||[]).some(p=> dueDateKey(p.date)===todayK));
     if(pendingDues.length){
       bodyHtml += `<h2 style="margin:22px 0 8px;">Payment to be Made</h2>`;
-      bodyHtml += pendingDues.map(d=> `<div class="row"><b>To Pay</b>${finMoney(d.balance,cur)}${d.notes? " ("+escapeHtml(d.notes)+")":""}</div>`).join("");
+      bodyHtml += pendingDues.map(d=> paymentDueBlockHtml(d, cur)).join("");
     }
   }
 
