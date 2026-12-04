@@ -5343,6 +5343,7 @@ async function renderPatientProfileSheet(id){
           <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
             ${membershipBadge(p.membershipTier)}
             ${statusBadge(p.status)}
+            <span id="ppLoyPts" class="status-pill" title="Loyalty points available — tap to open" style="display:none;cursor:pointer;background:#FFF4D6;color:#8A5A00;"></span>
           </div>
           <div class="profile-bill-summary" id="headerBillSummary">
             <div class="pbs-item"><span class="pbs-label">Cost</span><span class="pbs-value">${finMoney(profileTotalCost,cur)}</span></div>
@@ -5411,6 +5412,21 @@ async function renderPatientProfileSheet(id){
   document.getElementById("qEmail").onclick = ()=> openPatientEmailSheet(p);
   document.getElementById("qInstructions").onclick = ()=> openSendInstructionsSheet(p);
   document.getElementById("qPaymentDue").onclick = ()=> openPaymentDueListSheet(p);
+  // Loyalty points next to the status tag (filled in once the points are worked out)
+  (async ()=>{
+    try{
+      if(typeof crmLoad!=="function") return;
+      const ctx = await crmLoad();
+      const el = document.getElementById("ppLoyPts");
+      if(!el || profilePatientId!==id) return;
+      const pt = ctx.points(id);
+      const bal = pt ? Number(pt.balance)||0 : 0;
+      const worth = bal * (Number(ctx.cfg && ctx.cfg.pointValue)||0);
+      el.innerHTML = `★ ${bal.toLocaleString("en-IN")} pts${worth>0? " · ₹"+worth.toLocaleString("en-IN"):""}`;
+      el.style.display = "inline-flex";
+      el.onclick = ()=> openLoyaltyCard(id);
+    }catch(e){ console.warn("loyalty points", e); }
+  })();
   const closeAlertBtn = document.getElementById("btnClosePaymentAlert");
   if(closeAlertBtn) closeAlertBtn.onclick = ()=>{ document.getElementById("profilePaymentDueAlert").style.display = "none"; };
   document.getElementById("headerBillSummary").onclick = ()=>{ patientProfileTab = "Billing"; patientProfileBillingSubTab = "Invoices"; renderPatientProfileSheet(id); };
@@ -29470,7 +29486,10 @@ function treatmentItemCardHtml(it, cur){
         <div class="sitting-row" data-sitting="${s.id}" data-sittingitem="${it.id}" data-sittingplan="${it.planId}" style="cursor:pointer;"><span class="sdate">${s.date? new Date(s.date).toLocaleDateString():''}</span>${escapeHtml(s.note||"")} <span style="color:var(--grey);">${icon('chevron',10)}</span></div>
       `).join("")}</div>` : ""}
       ${!hasClaim? `<button class="btn btn-outline btn-block" data-act="cashless" data-item="${it.id}" data-plan="${it.planId}" style="margin-top:10px;">${icon('shield',15)} Cashless (Insurance)</button>` : ""}
-      <button class="btn btn-primary btn-block" data-act="genInvoice" data-item="${it.id}" data-plan="${it.planId}" style="margin-top:${hasClaim?'10px':'8px'};">${icon('receipt',15)} Generate Invoice</button>
+      <div style="display:flex;gap:8px;margin-top:${hasClaim?'10px':'8px'};">
+        <button class="btn btn-primary" data-act="acceptPay" data-item="${it.id}" data-plan="${it.planId}" style="flex:1;margin:0;">${icon('wallet',15)} Accept Payment</button>
+        <button class="btn btn-outline" data-act="genInvoice" data-item="${it.id}" data-plan="${it.planId}" style="flex:1;margin:0;">${icon('receipt',15)} Generate Invoice</button>
+      </div>
     </div>
   `;
 }
@@ -29482,6 +29501,7 @@ function wireTreatmentItemActions(root, patient, tabBody, patientId){
     if(!item){ showToast("Treatment not found"); return; }
     await generateInvoiceForTreatmentItem(item, patient, patientId);
   });
+  root.querySelectorAll('[data-act="acceptPay"]').forEach(btn=> btn.onclick = ()=> openAcceptPaymentSheet(btn.dataset.plan, btn.dataset.item, patient, tabBody, patientId));
   root.querySelectorAll('[data-act="cashless"]').forEach(btn=> btn.onclick = async ()=>{
     await openMarkCashlessSheet(btn.dataset.plan, btn.dataset.item, patient, tabBody, patientId);
   });
@@ -30137,6 +30157,105 @@ async function createInvoiceForTreatmentItem(item, patient){
   await dbPut("invoices", inv);
   logActivity("Generated invoice "+inv.invoiceNumber+" for "+patient.name, {patientId: patient.id});
   return {inv, cur};
+}
+
+// ---- Accept Payment (Treatment Done) ----
+// One button: makes the invoice for whatever of this treatment isn't billed
+// yet, records the payment against it (oldest open invoice first), saves
+// the receipt, and prints / WhatsApps it.
+async function treatmentPaymentState(item, patientId){
+  const invoices = (await dbGetAll("invoices")).filter(i=>i.patientId===patientId && (i.items||[]).some(x=>x.sourceItemId===item.id));
+  const payments = (await dbGetAll("payments")).filter(p=> invoices.some(i=>i.id===p.invoiceId));
+  const open = invoices.filter(i=> ((Number(i.totalNet)||0)-(Number(i.amountPaid)||0))>0.004).sort((a,b)=> new Date(a.date||0)-new Date(b.date||0));
+  const openBal = open.reduce((s,i)=> s+((Number(i.totalNet)||0)-(Number(i.amountPaid)||0)), 0);
+  const { itemNet, remaining } = await computeRemainingInvoiceableAmount(item, patientId);
+  const paid = payments.reduce((s,p)=> s+(Number(p.amount)||0), 0);
+  return { invoices, payments, open, openBal, remaining, itemNet, paid, owed: Math.round((openBal+remaining)*100)/100 };
+}
+
+async function openAcceptPaymentSheet(planId, itemId, patient, tabBody, patientId){
+  const plan = (await dbGetAll("treatmentPlans")).find(p=>p.id===planId);
+  const item = plan && (plan.items||[]).find(it=>it.id===itemId);
+  if(!item){ showToast("Treatment not found"); return; }
+  const cur = await finCurrency();
+  const st = await treatmentPaymentState(item, patient.id);
+  const hasWa = !!(patient.whatsappNumber||patient.mobile);
+  const label = (item.treatment||"Treatment")+(item.tooth? " (Tooth "+item.tooth+")" : "");
+  if(st.owed<=0.004){
+    openSheet(`
+      <button class="sheet-close" onclick="closeSheet()">${icon('close',18)}</button>
+      <h2>Accept Payment</h2>
+      <p><b>${escapeHtml(label)}</b></p>
+      <div class="empty-card"><b>Fully paid</b>${finMoney(st.paid,cur)} received for this treatment. Nothing is pending.</div>`);
+    return;
+  }
+  const prev = st.payments.slice().sort((a,b)=> new Date(a.date||0)-new Date(b.date||0));
+  openSheet(`
+    <button class="sheet-close" onclick="closeSheet()">${icon('close',18)}</button>
+    <h2>Accept Payment</h2>
+    <p style="margin-bottom:6px;"><b>${escapeHtml(label)}</b></p>
+    <div class="plan-totals" style="margin-bottom:12px;">
+      <div class="row"><span>Treatment cost</span><span>${finMoney(st.itemNet,cur)}</span></div>
+      ${prev.map(p=>`<div class="row"><span>Previous payment · ${new Date(p.date).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}</span><span>${finMoney(p.amount,cur)}</span></div>`).join("")}
+      <div class="row final"><span>Pending</span><span>${finMoney(st.owed,cur)}</span></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label>Amount received</label><input id="apAmount" type="number" min="0" step="0.01" value="${st.owed}"></div>
+      <div class="field"><label>Date</label><input id="apDate" type="date" value="${toDateKey(new Date())}"></div>
+    </div>
+    <div class="field"><label>Payment Mode</label><select id="apMode">${FIN_PAYMENT_MODES.map(m=>`<option value="${m}">${m}</option>`).join("")}</select></div>
+    <div class="field"><label>Notes</label><input id="apNotes" placeholder="Optional"></div>
+    <label class="ai-crs-check" style="margin-bottom:8px;"><input type="checkbox" id="apPrint" checked> Print receipt</label>
+    <label class="ai-crs-check" style="margin-bottom:14px;"><input type="checkbox" id="apWa" ${hasWa?'':'disabled'}> Send receipt on WhatsApp${hasWa?'':' (no number on file)'}</label>
+    <p style="font-size:12px;color:var(--grey);margin:-6px 0 12px;">Saves the invoice${st.remaining>0.004?' (new)':''}, the payment and the receipt together.</p>
+    <button class="btn btn-primary btn-block" id="btnAcceptPayment">${icon('wallet',15)} Accept Payment</button>
+  `);
+  let busy = false;
+  document.getElementById("btnAcceptPayment").onclick = async ()=>{
+    if(busy) return;
+    let amount = Math.round((parseFloat(document.getElementById("apAmount").value)||0)*100)/100;
+    if(amount<=0){ showToast("Enter a valid amount"); return; }
+    if(amount > st.owed+0.004){ showToast("That's more than the pending "+finMoney(st.owed,cur)+" — use Add New Payment for advance money"); return; }
+    busy = true;
+    const btn = document.getElementById("btnAcceptPayment"); btn.disabled = true; btn.textContent = "Saving…";
+    try{
+      const dateVal = document.getElementById("apDate").value;
+      const pmtDate = dateVal ? new Date(dateVal+"T"+new Date().toTimeString().slice(0,8)).toISOString() : nowIso();
+      const mode = document.getElementById("apMode").value;
+      const notes = document.getElementById("apNotes").value.trim();
+      const targets = st.open.slice();
+      if(st.remaining>0.004){
+        const created = await createInvoiceForTreatmentItem(item, patient);
+        if(created) targets.push(created.inv);
+      }
+      let left = amount; const made = [];
+      for(const inv of targets){
+        if(left<=0.004) break;
+        const bal = (Number(inv.totalNet)||0)-(Number(inv.amountPaid)||0);
+        if(bal<=0.004) continue;
+        const amt = Math.round(Math.min(bal, left)*100)/100;
+        const payment = { id: uid("pmt"), patientId: patient.id, invoiceId: inv.id, receiptNumber: await nextReceiptNumber(inv.id), amount: amt, mode, notes, notesPrint: !!notes, date: pmtDate, clinicId: inv.clinicId || currentUserRestrictedClinicId || patient.preferredClinicId || "" };
+        await dbAdd("payments", payment);
+        await syncPaymentToIncomeTransaction(payment, patient);
+        inv.amountPaid = (Number(inv.amountPaid)||0) + amt;
+        inv.balance = (Number(inv.totalNet)||0) - inv.amountPaid;
+        await dbPut("invoices", inv);
+        made.push({payment, inv});
+        left = Math.round((left-amt)*100)/100;
+      }
+      logActivity("Accepted payment of "+finMoney(amount,cur)+" for "+label+" — "+patient.name, {patientId:patient.id});
+      if(typeof showSuccessTick==="function") showSuccessTick("Payment accepted"); else showToast("Payment accepted");
+      const doPrint = document.getElementById("apPrint").checked;
+      const doWa = hasWa && document.getElementById("apWa").checked;
+      closeSheet();
+      if(doPrint) for(const m of made) await printReceipt(m.payment, m.inv, patient, cur);
+      if(currentPage==="patientProfile" && profilePatientId===patient.id) renderPatientProfileSheet(patient.id);
+      if(doWa) await openReceiptLinkComposer(made.map(m=>m.payment), patient, cur, {});
+    }catch(e){
+      console.error("Accept payment", e); showToast("Couldn't save the payment — please check Billing before retrying");
+      busy = false; btn.disabled = false; btn.textContent = "Accept Payment";
+    }
+  };
 }
 
 async function generateInvoiceForTreatmentItem(item, patient, patientId){
@@ -34865,6 +34984,54 @@ async function openRecordDuePaymentSheet(patient, dueId){
   document.getElementById("btnSaveDuePaymentPrint").onclick = ()=> save(true);
 }
 
+// Current OPD Card: a short "Payment to be Made" section. Per treatment it
+// lists earlier payments (with dates), what's to be paid today, and any
+// balance left for the next appointment. Nothing pending today → no section.
+async function opdCardPaymentSectionHtml(patient, cur){
+  const today = toDateKey(new Date());
+  const dk = v=> v ? toDateKey(new Date(v)) : "";
+  const fd = v=> new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+  const blocks = [];
+  const block = (title, prevList, todayAmt, todayLabel, nextAmt)=>{
+    const rows = [];
+    prevList.forEach(p=> rows.push(`<div class="row"><b>Previous Payment Made · ${fd(p.date)}</b>${finMoney(p.amount,cur)}</div>`));
+    if(todayAmt>0.004) rows.push(`<div class="row"><b>${todayLabel}</b><b>${finMoney(todayAmt,cur)}</b></div>`);
+    if(nextAmt>0.004) rows.push(`<div class="row"><b>Pending Balance for Next Appointment</b>${finMoney(nextAmt,cur)}</div>`);
+    if(todayAmt<=0.004 && nextAmt<=0.004) return;
+    blocks.push(`<div style="margin-bottom:10px;"><div style="font-weight:700;font-size:14px;margin-bottom:2px;">${escapeHtml(title)}</div>${rows.join("")}</div>`);
+  };
+  // Payment-to-be-made records (per treatment, with parts)
+  const dues = (await dbGetAll("paymentsDue")).filter(d=>d.patientId===patient.id);
+  dues.forEach(d=>{
+    const st = computeDueStatus(d);
+    const pays = (d.payments||[]).slice().sort((a,b)=> String(a.date).localeCompare(String(b.date)));
+    const prev = pays.filter(p=> dk(p.date)<today);
+    const todayPaid = pays.filter(p=> dk(p.date)===today).reduce((s,p)=>s+(Number(p.amount)||0),0);
+    const parts = dueParts(d);
+    const prevPaid = prev.reduce((s,p)=>s+(Number(p.amount)||0),0);
+    const dueByToday = parts.filter(p=> dk(p.date)<=today).reduce((s,p)=>s+(Number(p.amount)||0),0);
+    const todayAmt = Math.max(todayPaid, dueByToday - prevPaid);
+    const nextAmt = Math.max(0, st.balance - Math.max(0, todayAmt - todayPaid));
+    block(dueTitle(d), prev, todayAmt, todayPaid>0.004 && todayPaid>=todayAmt-0.004 ? "Payment Made Today" : "Payment to be Made Today", nextAmt);
+  });
+  // Invoices still open, or paid today
+  const invs = (await dbGetAll("invoices")).filter(i=>i.patientId===patient.id);
+  const pays = (await dbGetAll("payments")).filter(p=>p.patientId===patient.id && p.invoiceId);
+  invs.forEach(inv=>{
+    const ip = pays.filter(p=>p.invoiceId===inv.id).sort((a,b)=> new Date(a.date||0)-new Date(b.date||0));
+    const prev = ip.filter(p=> dk(p.date)<today);
+    const todayPaid = ip.filter(p=> dk(p.date)===today).reduce((s,p)=>s+(Number(p.amount)||0),0);
+    const bal = Math.max(0,(Number(inv.totalNet)||0)-(Number(inv.amountPaid)||0));
+    if(bal<=0.004 && todayPaid<=0.004) return;
+    const title = (inv.items||[]).map(x=>x.description).filter(Boolean).join(", ") || ("Invoice "+inv.invoiceNumber);
+    const billedToday = dk(inv.date)===today;
+    if(todayPaid>0.004 || billedToday) block(title, prev, todayPaid, "Payment Made Today", bal);
+    else block(title, prev, bal, "Payment to be Made Today", 0);
+  });
+  if(!blocks.length) return "";
+  return `<h2 style="margin:22px 0 8px;">Payment to be Made</h2>`+blocks.join("");
+}
+
 // HTML for one treatment's payment record: today's amount to collect,
 // what was collected on earlier visits, and what's still left.
 function paymentDueBlockHtml(due, cur){
@@ -35154,13 +35321,7 @@ async function printPatientSummary(patient, opts){
   }
 
   if(opts.opdCard){
-    const duesAll = (await dbGetAll("paymentsDue")).filter(d=>d.patientId===patient.id);
-    const todayK = toDateKey(new Date());
-    const pendingDues = duesAll.map(d=> Object.assign({}, d, computeDueStatus(d))).filter(d=> d.status!=="Paid" || (d.payments||[]).some(p=> dueDateKey(p.date)===todayK));
-    if(pendingDues.length){
-      bodyHtml += `<h2 style="margin:22px 0 8px;">Payment to be Made</h2>`;
-      bodyHtml += pendingDues.map(d=> paymentDueBlockHtml(d, cur)).join("");
-    }
+    bodyHtml += await opdCardPaymentSectionHtml(patient, cur);
   }
 
   const rangeLabel = opts.opdCard ? new Date().toLocaleDateString() : ((from||to) ? `Range: ${from? new Date(from).toLocaleDateString():"Start"} – ${to? new Date(to).toLocaleDateString():"Today"}` : "All Time");
