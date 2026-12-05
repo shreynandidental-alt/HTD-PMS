@@ -34984,49 +34984,81 @@ async function openRecordDuePaymentSheet(patient, dueId){
   document.getElementById("btnSaveDuePaymentPrint").onclick = ()=> save(true);
 }
 
-// Current OPD Card: a short "Payment to be Made" section. Per treatment it
-// lists earlier payments (with dates), what's to be paid today, and any
-// balance left for the next appointment. Nothing pending today → no section.
+// Current OPD Card: "Payment to be Made", worked out per treatment.
+//  - Treatment done today: today's payment to be made for it, plus any part
+//    left as "Pending Balance for Next Appointment".
+//  - Earlier treatment: shown only when a balance is collected (or a part is
+//    due) today — its previous part payments with dates, today's balance
+//    payment, and anything still pending after that.
+//  - Nothing due today → the section is left out entirely.
 async function opdCardPaymentSectionHtml(patient, cur){
   const today = toDateKey(new Date());
   const dk = v=> v ? toDateKey(new Date(v)) : "";
   const fd = v=> new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+  const r2 = n=> Math.round((Number(n)||0)*100)/100;
+  const lineNet = l=>{ const g=(Number(l.unitPrice)||0)*(Number(l.qty)||1); const d=l.discountType==="flat"? Math.min(g,Number(l.discount)||0) : g*((Number(l.discount)||0)/100); return g-d; };
+  const [plans, invs, pays, dues] = await Promise.all([
+    dbGetAll("treatmentPlans"), dbGetAll("invoices"), dbGetAll("payments"), dbGetAll("paymentsDue")
+  ]);
+  const myInvs = invs.filter(i=>i.patientId===patient.id);
+  const myPays = pays.filter(p=>p.patientId===patient.id && p.invoiceId);
+  const myDues = dues.filter(d=>d.patientId===patient.id);
+  const items = [];
+  plans.filter(p=>p.patientId===patient.id).forEach(pl=> (pl.items||[]).forEach(it=>{
+    if(it.status==="Started"||it.status==="Completed"||it.status==="In Progress") items.push(Object.assign({}, it, {planDate: pl.createdDate}));
+  }));
   const blocks = [];
-  const block = (title, prevList, todayAmt, todayLabel, nextAmt)=>{
-    const rows = [];
-    prevList.forEach(p=> rows.push(`<div class="row"><b>Previous Payment Made · ${fd(p.date)}</b>${finMoney(p.amount,cur)}</div>`));
-    if(todayAmt>0.004) rows.push(`<div class="row"><b>${todayLabel}</b><b>${finMoney(todayAmt,cur)}</b></div>`);
-    if(nextAmt>0.004) rows.push(`<div class="row"><b>Pending Balance for Next Appointment</b>${finMoney(nextAmt,cur)}</div>`);
-    if(todayAmt<=0.004 && nextAmt<=0.004) return;
+  const block = (title, prev, todayAmt, todayLabel, nextAmt)=>{
+    if(todayAmt<=0.004) return;
+    const rows = prev.map(p=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #eee;font-size:13px;"><span>Previous Part Payment Made · ${fd(p.date)}</span><span>${finMoney(p.amount,cur)}</span></div>`);
+    rows.push(`<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #eee;font-size:13px;"><b>${todayLabel}</b><b>${finMoney(todayAmt,cur)}</b></div>`);
+    if(nextAmt>0.004) rows.push(`<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #eee;font-size:13px;"><span>Pending Balance for Next Appointment</span><span>${finMoney(nextAmt,cur)}</span></div>`);
     blocks.push(`<div style="margin-bottom:10px;"><div style="font-weight:700;font-size:14px;margin-bottom:2px;">${escapeHtml(title)}</div>${rows.join("")}</div>`);
   };
-  // Payment-to-be-made records (per treatment, with parts)
-  const dues = (await dbGetAll("paymentsDue")).filter(d=>d.patientId===patient.id);
-  dues.forEach(d=>{
-    const st = computeDueStatus(d);
-    const pays = (d.payments||[]).slice().sort((a,b)=> String(a.date).localeCompare(String(b.date)));
-    const prev = pays.filter(p=> dk(p.date)<today);
-    const todayPaid = pays.filter(p=> dk(p.date)===today).reduce((s,p)=>s+(Number(p.amount)||0),0);
-    const parts = dueParts(d);
-    const prevPaid = prev.reduce((s,p)=>s+(Number(p.amount)||0),0);
-    const dueByToday = parts.filter(p=> dk(p.date)<=today).reduce((s,p)=>s+(Number(p.amount)||0),0);
-    const todayAmt = Math.max(todayPaid, dueByToday - prevPaid);
-    const nextAmt = Math.max(0, st.balance - Math.max(0, todayAmt - todayPaid));
-    block(dueTitle(d), prev, todayAmt, todayPaid>0.004 && todayPaid>=todayAmt-0.004 ? "Payment Made Today" : "Payment to be Made Today", nextAmt);
+  const usedDues = new Set();
+  items.forEach(it=>{
+    const net = r2(rptItemNet(it));
+    if(net<=0.004) return;
+    // Payments for this treatment: its share of every invoice it is billed on,
+    // plus any "Payment to be Made" record linked to it.
+    const list = [];
+    myInvs.forEach(inv=>{
+      const mine = (inv.items||[]).filter(l=>l.sourceItemId===it.id);
+      if(!mine.length) return;
+      const invNet = (inv.items||[]).reduce((s,l)=>s+lineNet(l),0) || 1;
+      const share = Math.min(1, mine.reduce((s,l)=>s+lineNet(l),0)/invNet);
+      myPays.filter(p=>p.invoiceId===inv.id).forEach(p=> list.push({date:p.date, amount:r2((Number(p.amount)||0)*share)}));
+    });
+    const linkedDues = myDues.filter(d=> d.treatment && d.treatment.itemId===it.id);
+    linkedDues.forEach(d=>{ usedDues.add(d.id); (d.payments||[]).forEach(p=> list.push({date:p.date, amount:Number(p.amount)||0})); });
+    list.sort((a,b)=> new Date(a.date||0)-new Date(b.date||0));
+    const prev = list.filter(p=> dk(p.date)<today && p.amount>0.004);
+    const paidBefore = r2(prev.reduce((s,p)=>s+p.amount,0));
+    const paidToday = r2(list.filter(p=> dk(p.date)===today).reduce((s,p)=>s+p.amount,0));
+    const partDueToday = r2(linkedDues.reduce((s,d)=> s+dueParts(d).filter(p=>dk(p.date)===today).reduce((a,p)=>a+(Number(p.amount)||0),0),0));
+    const left = r2(Math.max(0, net - paidBefore));
+    if(left<=0.004 && paidToday<=0.004) return;
+    const title = (it.treatment||"Treatment")+(it.tooth? " (Tooth "+it.tooth+")" : "");
+    const doneToday = dk(it.treatmentDate||it.planDate)===today;
+    if(doneToday){
+      const todayAmt = paidToday>0.004 ? paidToday : (partDueToday>0.004 ? Math.min(partDueToday,left) : left);
+      block(title, prev, todayAmt, "Payment to be Made Today", r2(left - todayAmt));
+    }else{
+      const todayAmt = paidToday>0.004 ? paidToday : Math.min(partDueToday, left);
+      block(title, prev, todayAmt, "Today's Balance Payment to be Made", r2(left - todayAmt));
+    }
   });
-  // Invoices still open, or paid today
-  const invs = (await dbGetAll("invoices")).filter(i=>i.patientId===patient.id);
-  const pays = (await dbGetAll("payments")).filter(p=>p.patientId===patient.id && p.invoiceId);
-  invs.forEach(inv=>{
-    const ip = pays.filter(p=>p.invoiceId===inv.id).sort((a,b)=> new Date(a.date||0)-new Date(b.date||0));
-    const prev = ip.filter(p=> dk(p.date)<today);
-    const todayPaid = ip.filter(p=> dk(p.date)===today).reduce((s,p)=>s+(Number(p.amount)||0),0);
-    const bal = Math.max(0,(Number(inv.totalNet)||0)-(Number(inv.amountPaid)||0));
-    if(bal<=0.004 && todayPaid<=0.004) return;
-    const title = (inv.items||[]).map(x=>x.description).filter(Boolean).join(", ") || ("Invoice "+inv.invoiceNumber);
-    const billedToday = dk(inv.date)===today;
-    if(todayPaid>0.004 || billedToday) block(title, prev, todayPaid, "Payment Made Today", bal);
-    else block(title, prev, bal, "Payment to be Made Today", 0);
+  // "Payment to be Made" records not linked to a treatment
+  myDues.filter(d=>!usedDues.has(d.id)).forEach(d=>{
+    const ps = (d.payments||[]).slice().sort((a,b)=> String(a.date).localeCompare(String(b.date)));
+    const prev = ps.filter(p=> dk(p.date)<today).map(p=>({date:p.date, amount:Number(p.amount)||0}));
+    const paidBefore = prev.reduce((s,p)=>s+p.amount,0);
+    const paidToday = ps.filter(p=> dk(p.date)===today).reduce((s,p)=>s+(Number(p.amount)||0),0);
+    const left = Math.max(0, (Number(d.amountDue)||0) - paidBefore);
+    const partToday = dueParts(d).filter(p=>dk(p.date)===today).reduce((s,p)=>s+(Number(p.amount)||0),0);
+    const createdToday = dk(d.createdAt)===today;
+    const todayAmt = paidToday>0.004 ? paidToday : Math.min(partToday, left);
+    block(dueTitle(d), prev, todayAmt, createdToday && !prev.length ? "Payment to be Made Today" : "Today's Balance Payment to be Made", r2(left - todayAmt));
   });
   if(!blocks.length) return "";
   return `<h2 style="margin:22px 0 8px;">Payment to be Made</h2>`+blocks.join("");
