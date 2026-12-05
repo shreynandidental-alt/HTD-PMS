@@ -5318,6 +5318,8 @@ async function renderPatientProfileSheet(id){
           <span style="display:inline-flex;transform:rotate(180deg);">${icon('chevron',14)}</span> Back
         </button>
         <div style="display:flex;gap:8px;">
+          <button class="btn btn-sm" id="btnProfileConfirmAppt" title="Send appointment confirmation on WhatsApp" style="display:inline-flex;align-items:center;gap:6px;background:var(--green);color:#fff;border:none;border-radius:20px;padding:0 14px;height:40px;font-weight:600;white-space:nowrap;">${icon('check',16)} <span class="ca-long">Confirm Appointment</span><span class="ca-short">Confirm</span></button>
+          <style>#btnProfileConfirmAppt .ca-short{display:none}@media(max-width:560px){#btnProfileConfirmAppt .ca-long{display:none}#btnProfileConfirmAppt .ca-short{display:inline}}</style>
           <button class="icon-btn" id="btnProfileVoiceNotes" title="Voice Notes" style="background:var(--off-white);color:var(--charcoal-2);">${icon('mic',18)}</button>
           <button class="icon-btn" id="btnProfileHandwritten" title="Handwritten Prescription" style="background:var(--off-white);color:var(--charcoal-2);">${icon('edit',18)}</button>
           <button class="icon-btn" id="btnProfileMoreMenu" title="More" style="background:var(--off-white);color:var(--charcoal-2);">${icon('chevronDoubleDown',18)}</button>
@@ -5385,6 +5387,7 @@ async function renderPatientProfileSheet(id){
   document.getElementById("btnProfileBack").onclick = ()=> goTo(profileReturnPage||"patients");
   document.getElementById("btnProfileMoreMenu").onclick = ()=> openProfileMoreMenu(p);
   document.getElementById("btnProfileVoiceNotes").onclick = ()=> openVoiceNotesSheet(p);
+  document.getElementById("btnProfileConfirmAppt").onclick = ()=> sendAppointmentConfirmation(p);
   document.getElementById("btnProfileHandwritten").onclick = ()=> openHandwrittenPrescriptionPad(p);
   document.querySelectorAll("#profileTabs [data-tab]").forEach(el=>{
     el.onclick = ()=>{ patientProfileTab = el.dataset.tab; renderPatientProfileSheet(id); };
@@ -6522,6 +6525,18 @@ async function shareDirectionsForPatient(patient){
   openWhatsAppComposer({ toName: patient.name, toNumber: patient.whatsappNumber||patient.mobile, patientId: patient.id, title:"Directions", message });
 }
 
+// Confirm Appointment: WhatsApp template "appointment_update", {{1}} = patient name.
+function sendAppointmentConfirmation(patient){
+  const name = patient.name||"";
+  openWhatsAppComposer({
+    toName: name, toNumber: patient.whatsappNumber||patient.mobile, patientId: patient.id,
+    title: "Confirm Appointment",
+    message: `Hi ${name}, this is to confirm your appointment with Healing Touch Dental.`,
+    templateName: "appointment_update", templateParams: [name],
+    onSent: ()=> logActivity("Appointment confirmation sent on WhatsApp to "+name, {patientId: patient.id})
+  });
+}
+
 async function sendReviewLinkForPatient(patient){
   const clinics = await dbGetAll("clinics");
   const clinic = clinics.find(c=>c.id===patient.preferredClinicId) || clinics[0];
@@ -7271,6 +7286,7 @@ async function openPatientRowMenu(patientId){
     <button class="btn btn-outline btn-block" data-pact="view">${icon('user',16)} View Profile</button>
     <button class="btn btn-outline btn-block" data-pact="edit" style="margin-top:8px;">${icon('settings',16)} Edit Profile</button>
     <button class="btn btn-outline btn-block" data-pact="appt" style="margin-top:8px;">${icon('calendar',16)} Add Appointment</button>
+    <button class="btn btn-outline btn-block" data-pact="confirmappt" style="margin-top:8px;color:var(--green);border-color:var(--green);">${icon('check',16)} Confirm Appointment (WhatsApp)</button>
     <button class="btn btn-outline btn-block" data-pact="call" style="margin-top:8px;">${icon('phone',16)} Call Patient</button>
     <button class="btn btn-outline btn-block" data-pact="whatsapp" style="margin-top:8px;">${icon('message',16)} WhatsApp Patient</button>
     <button class="btn btn-outline btn-block" data-pact="outstanding" style="margin-top:8px;">${icon('wallet',16)} Send Outstanding Payment Message</button>
@@ -7285,6 +7301,7 @@ async function openPatientRowMenu(patientId){
   bind("view", ()=>{ closeSheet(); openPatientProfile(patient.id); });
   bind("edit", ()=>{ closeSheet(); openPatientForm(patient.id); });
   bind("appt", ()=>{ closeSheet(); openAppointmentForm(null, {patientId: patient.id, patientName: patient.name}); });
+  bind("confirmappt", ()=>{ closeSheet(); sendAppointmentConfirmation(patient); });
   bind("call", ()=>{ closeSheet(); callNumber(patient.mobile, patient.name); });
   bind("whatsapp", ()=>{
     closeSheet();
