@@ -5318,8 +5318,7 @@ async function renderPatientProfileSheet(id){
           <span style="display:inline-flex;transform:rotate(180deg);">${icon('chevron',14)}</span> Back
         </button>
         <div style="display:flex;gap:8px;">
-          <button class="btn btn-sm" id="btnProfileConfirmAppt" title="Send appointment confirmation on WhatsApp" style="display:inline-flex;align-items:center;gap:6px;background:var(--green);color:#fff;border:none;border-radius:20px;padding:0 14px;height:40px;font-weight:600;white-space:nowrap;">${icon('check',16)} <span class="ca-long">Confirm Appointment</span><span class="ca-short">Confirm</span></button>
-          <style>#btnProfileConfirmAppt .ca-short{display:none}@media(max-width:560px){#btnProfileConfirmAppt .ca-long{display:none}#btnProfileConfirmAppt .ca-short{display:inline}}</style>
+          <button class="icon-btn" id="btnProfileConfirmAppt" title="Confirm Appointment (WhatsApp)" aria-label="Confirm Appointment" style="background:var(--off-white);color:var(--green);">${icon('check',18)}</button>
           <button class="icon-btn" id="btnProfileVoiceNotes" title="Voice Notes" style="background:var(--off-white);color:var(--charcoal-2);">${icon('mic',18)}</button>
           <button class="icon-btn" id="btnProfileHandwritten" title="Handwritten Prescription" style="background:var(--off-white);color:var(--charcoal-2);">${icon('edit',18)}</button>
           <button class="icon-btn" id="btnProfileMoreMenu" title="More" style="background:var(--off-white);color:var(--charcoal-2);">${icon('chevronDoubleDown',18)}</button>
