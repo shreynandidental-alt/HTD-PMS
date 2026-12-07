@@ -36555,15 +36555,19 @@ async function renderPharmacyBills(body){
     <button class="btn btn-primary btn-block" id="btnNewSale" style="margin-bottom:10px;">+ Dispense / New Bill</button>
     <div class="field" style="margin-bottom:12px;"><input id="phBillSearch" type="search" placeholder="Search bills by patient name, mobile, bill no. or item…" value="${escapeAttr(pharmacyBillsQuery)}" autocomplete="off"></div>
     ${q? `<div style="font-size:12.5px;color:var(--grey);margin:-6px 0 10px;">${sales.length} bill(s) found · total ${finMoney(sales.reduce((t,s)=>t+(Number(s.totalAmount)||0),0),cur)}</div>`:""}
-    ${sales.length? `<div class="list-card">${shownSales.map(s=>`
-      <div class="clinic-row" data-sale="${s.id}" style="cursor:pointer;">
-        <div><div class="name">${escapeHtml(s.billNumber||"—")} · ${escapeHtml(s.patientName||"Walk-in")}</div><div class="addr">${new Date(s.date).toLocaleDateString()} · ${(s.items||[]).length} item(s)</div></div>
+    ${sales.length? `<div class="list-card">${shownSales.map(s=>{ const st = phSaleStatus(s); const pays = phSalePayments(s); return `
+      <div class="clinic-row" data-sale="${s.id}" style="cursor:pointer;flex-wrap:wrap;">
+        <div style="flex:1;min-width:200px;"><div class="name">${escapeHtml(s.billNumber||"—")} · ${escapeHtml(s.patientName||"Walk-in")} ${phStatusPill(st)}</div>
+          <div class="addr">${new Date(s.date).toLocaleDateString()} · ${(s.items||[]).length} item(s) · Paid ${finMoney(st.paid,cur)}${st.balance>0.004? ` · <b style="color:var(--red);">Balance ${finMoney(st.balance,cur)}</b>`:""}</div>
+          ${pays.length? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">${pays.map(p=>`<button class="btn btn-outline btn-sm" data-phrcpt="${s.id}|${p.id}" style="padding:3px 10px;font-size:12px;">${icon('receipt',12)} ${escapeHtml(p.receiptNumber||"Receipt")} · ${finMoney(p.amount,cur)}</button>`).join("")}</div>`:""}
+        </div>
         <div style="display:flex;align-items:center;gap:8px;">
           <b>${finMoney(s.totalAmount||0,cur)}</b>
+          ${st.balance>0.004? `<button class="btn btn-primary btn-sm" data-phpay="${s.id}" style="white-space:nowrap;">+ Payment</button>`:""}
           <button class="qmenu-btn" data-salemenu="${s.id}" style="transform:none;">${icon('settings',15)}</button>
         </div>
       </div>
-    `).join("")}</div>${paginationBarHtml("pharmacyBills", sales.length, pharmacyBillsPage)}` : q? `<div class="empty-card"><b>No bills match “${escapeHtml(pharmacyBillsQuery)}”</b></div>` : `<div class="empty-card"><b>No bills yet</b>Dispense products to a patient to generate your first pharmacy bill.</div>`}
+    `; }).join("")}</div>${paginationBarHtml("pharmacyBills", sales.length, pharmacyBillsPage)}` : q? `<div class="empty-card"><b>No bills match “${escapeHtml(pharmacyBillsQuery)}”</b></div>` : `<div class="empty-card"><b>No bills yet</b>Dispense products to a patient to generate your first pharmacy bill.</div>`}
   `;
   document.getElementById("btnNewSale").onclick = ()=> openPharmacySaleForm();
   const blSearch = document.getElementById("phBillSearch");
@@ -36577,6 +36581,13 @@ async function renderPharmacyBills(body){
       openPharmacyBillActionMenu(sale, cur);
     });
   });
+  body.querySelectorAll("[data-phpay]").forEach(btn=> btn.addEventListener("click",(ev)=>{ ev.stopPropagation(); openPharmacyPaymentSheet(btn.dataset.phpay); }));
+  body.querySelectorAll("[data-phrcpt]").forEach(btn=> btn.addEventListener("click",(ev)=>{
+    ev.stopPropagation();
+    const [sid, pid] = btn.dataset.phrcpt.split("|");
+    const sale = sales.find(s=>s.id===sid); const pay = sale && phSalePayments(sale).find(p=>p.id===pid);
+    if(pay) openPharmacyReceiptMenu(sale, pay, cur);
+  }));
   body.querySelectorAll("[data-sale]").forEach(el=> el.onclick = ()=>{
     const sale = sales.find(s=>s.id===el.dataset.sale);
     openPharmacyBillActionMenu(sale, cur);
@@ -36588,22 +36599,28 @@ function openPharmacyBillActionMenu(sale, cur){
   openSheet(`
     <button class="sheet-close" onclick="closeSheetOrReturn()">${icon('close',18)}</button>
     <h2>${escapeHtml(sale.billNumber||"Pharmacy Bill")}</h2>
-    <div class="note-meta" style="margin-bottom:12px;">${escapeHtml(sale.patientName||"Walk-in")} · ${new Date(sale.date).toLocaleDateString()} · ${finMoney(sale.totalAmount||0,cur)}</div>
+    <div class="note-meta" style="margin-bottom:12px;">${escapeHtml(sale.patientName||"Walk-in")} · ${new Date(sale.date).toLocaleDateString()} · ${finMoney(sale.totalAmount||0,cur)} ${phStatusPill(phSaleStatus(sale))}${phSaleStatus(sale).balance>0.004? ` · Balance ${finMoney(phSaleStatus(sale).balance,cur)}`:""}</div>
+    <div class="section-title">Invoice</div>
     <div class="list-card">
-      <div class="list-row" id="pbmEdit" style="cursor:pointer;"><span class="row-ico">${icon('edit',18)}</span><span class="txt">Edit</span><span class="chev">${icon('chevron',16)}</span></div>
-      <div class="list-row" id="pbmPrint" style="cursor:pointer;"><span class="row-ico">${icon('print',18)}</span><span class="txt">Print</span><span class="chev">${icon('chevron',16)}</span></div>
+      ${phSaleStatus(sale).balance>0.004? `<div class="list-row" id="pbmPay" style="cursor:pointer;color:var(--green);font-weight:600;"><span class="row-ico">${icon('wallet',18)}</span><span class="txt">Add Payment (receipt)</span><span class="chev">${icon('chevron',16)}</span></div>`:""}
+      <div class="list-row" id="pbmEdit" style="cursor:pointer;"><span class="row-ico">${icon('edit',18)}</span><span class="txt">Edit Invoice</span><span class="chev">${icon('chevron',16)}</span></div>
+      <div class="list-row" id="pbmPrint" style="cursor:pointer;"><span class="row-ico">${icon('print',18)}</span><span class="txt">Print Invoice</span><span class="chev">${icon('chevron',16)}</span></div>
       <div class="list-row" id="pbmShare" style="cursor:pointer;"><span class="row-ico">${icon('share',18)}</span><span class="txt">Share</span><span class="chev">${icon('chevron',16)}</span></div>
-      <div class="list-row" id="pbmWhatsApp" style="cursor:pointer;"><span class="row-ico">${icon('message',18)}</span><span class="txt">WhatsApp</span><span class="chev">${icon('chevron',16)}</span></div>
+      <div class="list-row" id="pbmWhatsApp" style="cursor:pointer;"><span class="row-ico">${icon('message',18)}</span><span class="txt">WhatsApp link</span><span class="chev">${icon('chevron',16)}</span></div>
       <div class="list-row" id="pbmEmail" style="cursor:pointer;"><span class="row-ico">${icon('mail',18)}</span><span class="txt">Email</span><span class="chev">${icon('chevron',16)}</span></div>
-      <div class="list-row" id="pbmDelete" style="cursor:pointer;color:var(--red);"><span class="row-ico">${icon('trash',18)}</span><span class="txt">Delete</span><span class="chev">${icon('chevron',16)}</span></div>
+      <div class="list-row" id="pbmDelete" style="cursor:pointer;color:var(--red);"><span class="row-ico">${icon('trash',18)}</span><span class="txt">Delete Invoice</span><span class="chev">${icon('chevron',16)}</span></div>
     </div>
+    <div class="section-title" style="margin-top:12px;">Receipts</div>
+    ${phSalePayments(sale).length? `<div class="list-card">${phSalePayments(sale).map(p=>`<div class="list-row" data-pbmrcpt="${p.id}" style="cursor:pointer;"><span class="row-ico">${icon('receipt',18)}</span><span class="txt">${escapeHtml(p.receiptNumber||"Receipt")} · ${new Date(p.date).toLocaleDateString()} · ${finMoney(p.amount,cur)} (${escapeHtml(p.mode||"")})</span><span class="chev">${icon('chevron',16)}</span></div>`).join("")}</div>` : `<div class="empty-card" style="padding:12px;">No payment yet — use Add Payment.</div>`}
   `);
+  const pb = document.getElementById("pbmPay"); if(pb) pb.onclick = ()=>{ closeSheet(); openPharmacyPaymentSheet(sale.id); };
+  document.querySelectorAll("[data-pbmrcpt]").forEach(el=> el.onclick = ()=>{ const p = phSalePayments(sale).find(x=>x.id===el.dataset.pbmrcpt); if(p) openPharmacyReceiptMenu(sale, p, cur); });
   document.getElementById("pbmEdit").onclick = ()=>{ closeSheet(); openPharmacySaleForm(sale); };
   document.getElementById("pbmPrint").onclick = ()=>{ closeSheet(); printPharmacyBill(sale, cur); };
   document.getElementById("pbmShare").onclick = async ()=>{
     closeSheet();
     if(navigator.share){
-      try{ await navigator.share({title: sale.billNumber||"Pharmacy Bill", text: `Pharmacy bill ${sale.billNumber||""} for ${sale.patientName||"Walk-in"} — ${finMoney(sale.totalAmount||0,cur)}`}); }
+      try{ await navigator.share({title: sale.billNumber||"Pharmacy Invoice", text: `Pharmacy invoice ${sale.billNumber||""} for ${sale.patientName||"Walk-in"} — ${finMoney(sale.totalAmount||0,cur)} (${phSaleStatus(sale).status})`}); }
       catch(e){ /* user cancelled */ }
     }else{
       printPharmacyBill(sale, cur);
@@ -36613,7 +36630,7 @@ function openPharmacyBillActionMenu(sale, cur){
   document.getElementById("pbmWhatsApp").onclick = async ()=>{
     closeSheet();
     const patient = sale.patientId ? (await dbGetAll("patients")).find(p=>p.id===sale.patientId) : null;
-    if(patient) sendPdfOnWhatsApp(patient, ()=>printPharmacyBill(sale, cur), "Pharmacy Bill");
+    if(patient) sendPdfOnWhatsApp(patient, ()=>printPharmacyBill(sale, cur), "Pharmacy Invoice");
     else{
       openWhatsAppComposer({ title:"Pharmacy Bill", toName: sale.patientName||"Walk-in", toNumber:"", message: `Pharmacy bill ${sale.billNumber||""} — ${finMoney(sale.totalAmount||0,cur)}` });
     }
@@ -36625,7 +36642,7 @@ function openPharmacyBillActionMenu(sale, cur){
     else showToast("Add this sale to a registered patient to email their bill");
   };
   document.getElementById("pbmDelete").onclick = async ()=>{
-    if(!confirm("Delete this pharmacy bill? It will be moved to Trash and can be restored.")) return;
+    if(!confirm("Delete this pharmacy invoice"+(phSalePayments(sale).length? " and its "+phSalePayments(sale).length+" receipt(s)":"")+"? It will be moved to Trash and can be restored.")) return;
     await dbDelete("pharmacySales", sale.id);
     logActivity("Deleted pharmacy bill "+(sale.billNumber||sale.id));
     showToast("Deleted");
@@ -36670,10 +36687,11 @@ async function renderPharmacySaleFormSheet(cur, existingSale){
     </div>
     <div id="psItemsWrap"></div>
     <div class="plan-totals" id="psTotalBox" style="margin-top:10px;"></div>
-    <div class="field" style="margin-top:8px;"><label>Payment Mode</label><select id="psMode">${FIN_PAYMENT_MODES.map(m=>`<option value="${m}" ${existingSale&&existingSale.mode===m?'selected':''}>${m}</option>`).join("")}</select></div>
-    <div class="field"><label>Notes</label><input id="psNotes" placeholder="Optional" value="${existingSale?escapeAttr(existingSale.notes):''}"></div>
-    <button class="btn btn-primary btn-block" id="btnSaveSale" style="margin-top:8px;">${isEdit?"Save Changes":"Save Bill"}</button>
-    <button class="btn btn-outline btn-block" id="btnSaveSaleAndPrint" style="margin-top:8px;">${icon('print',16)} Save &amp; Print</button>
+    <div class="field" style="margin-top:8px;"><label>Notes</label><input id="psNotes" placeholder="Optional" value="${existingSale?escapeAttr(existingSale.notes):''}"></div>
+    ${isEdit? "" : `<p style="font-size:12.5px;color:var(--grey);margin:-4px 0 8px;">This creates the invoice. Add the payment next — each payment gets its own receipt.</p>`}
+    <button class="btn btn-primary btn-block" id="btnSaveSaleAndPay" style="margin-top:8px;">${icon('wallet',16)} ${isEdit?"Save & Add Payment":"Create Invoice & Add Payment"}</button>
+    <button class="btn btn-outline btn-block" id="btnSaveSale" style="margin-top:8px;">${isEdit?"Save Changes":"Create Invoice (pay later)"}</button>
+    <button class="btn btn-outline btn-block" id="btnSaveSaleAndPrint" style="margin-top:8px;">${icon('print',16)} ${isEdit?"Save & Print Invoice":"Create & Print Invoice"}</button>
   `);
 
   const pInput = document.getElementById("psPatientSearch");
@@ -36734,6 +36752,7 @@ async function renderPharmacySaleFormSheet(cur, existingSale){
   wireDoctorSelect("psDoctor");
   renderPharmacySaleItems(cur);
   document.getElementById("btnSaveSale").onclick = ()=> savePharmacySale(cur, false);
+  document.getElementById("btnSaveSaleAndPay").onclick = ()=> savePharmacySale(cur, "pay");
   document.getElementById("btnSaveSaleAndPrint").onclick = ()=> savePharmacySale(cur, true);
 }
 
@@ -36802,7 +36821,8 @@ async function savePharmacySale(cur, shouldPrint){
     date: isEdit ? (prevSale? prevSale.date : nowIso()) : nowIso(),
     items: pharmacySaleItemsDraft.map(it=>({productId:it.productId, name:it.name, mrp:it.mrp, discount:it.discount, price:it.price, qty:it.qty, unitType: it.unitType||"unit", packSize: Number(it.packSize)||1, lineTotal: it.price*it.qty})),
     totalAmount,
-    mode: document.getElementById("psMode").value,
+    mode: isEdit && prevSale && !Array.isArray(prevSale.payments) ? (prevSale.mode||"") : "",
+    payments: isEdit && prevSale ? (Array.isArray(prevSale.payments) ? prevSale.payments : undefined) : [],
     doctor: getDoctorSelectValue("psDoctor") || "",
     notes: document.getElementById("psNotes").value.trim()
   };
@@ -36826,12 +36846,186 @@ async function savePharmacySale(cur, shouldPrint){
     showToast("Bill saved");
     checkLowStockNotifications();
   }
+  if(sale.payments===undefined) delete sale.payments;
+  { const s2 = phSaleStatus(sale); sale.amountPaid = s2.paid; sale.balance = s2.balance; sale.paymentStatus = s2.status; await dbPut("pharmacySales", sale); }
   editingPharmacySaleId = null;
   closeSheet();
+  if(shouldPrint==="pay"){
+    const backTo = pharmacySaleReturnPatientId; pharmacySaleReturnPatientId = null;
+    if(phSaleStatus(sale).balance>0.004){ openPharmacyPaymentSheet(sale.id, ()=>{ if(backTo) renderPatientProfileSheet(backTo); }); if(currentPage==="pharmacy") renderPharmacyBody(); return; }
+    showToast("Invoice is already fully paid");
+    if(backTo){ renderPatientProfileSheet(backTo); return; }
+    renderPharmacy(); return;
+  }
   if(shouldPrint) printPharmacyBill(sale, cur);
   // A bill started from a prescription goes back to that patient's profile.
   if(pharmacySaleReturnPatientId){ const pid = pharmacySaleReturnPatientId; pharmacySaleReturnPatientId = null; renderPatientProfileSheet(pid); return; }
   renderPharmacy();
+}
+
+// ---- Pharmacy invoices & receipts ----
+// A pharmacy bill is an invoice. Money is recorded against it as payments
+// (sale.payments[]), each with its own receipt number, so one invoice can be
+// paid in parts. Bills saved before this change had their payment mode on the
+// bill itself: they read as fully paid, with one receipt.
+function phSalePayments(sale){
+  if(Array.isArray(sale.payments)) return sale.payments;
+  if(sale.mode) return [{ id:"legacy", receiptNumber:(sale.billNumber||"PH")+"-R1", amount:Number(sale.totalAmount)||0, mode:sale.mode, date:sale.date, notes:"", legacy:true }];
+  return [];
+}
+function phSaleStatus(sale){
+  const total = Math.round((Number(sale.totalAmount)||0)*100)/100;
+  const paid = Math.round(phSalePayments(sale).reduce((s,p)=> s+(Number(p.amount)||0), 0)*100)/100;
+  const balance = Math.round((total-paid)*100)/100;
+  const status = balance<=0.004 ? (paid>0||total===0 ? "Paid" : "Unpaid") : (paid>0 ? "Partially Paid" : "Unpaid");
+  return { total, paid, balance, status };
+}
+function phStatusPill(st){
+  const cls = st.status==="Paid" ? "st-Completed" : st.status==="Partially Paid" ? "st-Confirmed" : "st-Cancelled";
+  return `<span class="status-pill ${cls}" style="font-size:11px;">${st.status}</span>`;
+}
+async function nextPharmacyReceiptNumber(){
+  const s = (await dbGetAll("settings"))[0] || {};
+  const prefix = s.pharmacyReceiptPrefix!=null && s.pharmacyReceiptPrefix!=="" ? s.pharmacyReceiptPrefix : "PHR-";
+  let max = 0;
+  (await dbGetAll("pharmacySales")).forEach(sl=> (Array.isArray(sl.payments)? sl.payments : []).forEach(p=>{
+    const m = String(p.receiptNumber||"").match(/(\d+)\s*$/); if(m && String(p.receiptNumber).startsWith(prefix)) max = Math.max(max, parseInt(m[1],10));
+  }));
+  return prefix + String(max+1).padStart(4,"0");
+}
+async function phPatientOf(sale){
+  return sale.patientId ? ((await dbGetAll("patients")).find(p=>p.id===sale.patientId) || null) : null;
+}
+async function phClinicFor(sale, patient){
+  const clinics = (await dbGetAll("clinics")).filter(c=>!c.archived);
+  let clinic = sale.clinicId ? clinics.find(c=>c.id===sale.clinicId) : null;
+  if(!clinic && patient) clinic = clinics.find(c=>c.id===patient.preferredClinicId);
+  if(!clinic && selectedClinicId && selectedClinicId!=="ALL") clinic = clinics.find(c=>c.id===selectedClinicId);
+  return clinic || clinics[0];
+}
+
+// Add a payment (receipt) to a pharmacy invoice.
+async function openPharmacyPaymentSheet(saleId, onDone){
+  const sale = (await dbGetAll("pharmacySales")).find(s=>s.id===saleId);
+  if(!sale){ showToast("Bill not found"); return; }
+  const cur = await finCurrency();
+  const st = phSaleStatus(sale);
+  const prev = phSalePayments(sale);
+  openSheet(`
+    <button class="sheet-close" onclick="closeSheet()">${icon('close',18)}</button>
+    <h2>Add Payment</h2>
+    <p style="margin-bottom:8px;"><b>${escapeHtml(sale.billNumber||"Pharmacy Bill")}</b> · ${escapeHtml(sale.patientName||"Walk-in")}</p>
+    <div class="plan-totals" style="margin-bottom:12px;">
+      <div class="row"><span>Invoice total</span><span>${finMoney(st.total,cur)}</span></div>
+      ${prev.map(p=>`<div class="row"><span>${escapeHtml(p.receiptNumber||"Receipt")} · ${new Date(p.date).toLocaleDateString()} (${escapeHtml(p.mode||"")})</span><span>${finMoney(p.amount,cur)}</span></div>`).join("")}
+      <div class="row final"><span>Balance</span><span>${finMoney(Math.max(st.balance,0),cur)}</span></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label>Amount received</label><input id="phpAmount" type="number" min="0" step="0.01" value="${Math.max(st.balance,0)}"></div>
+      <div class="field"><label>Date</label><input id="phpDate" type="date" value="${toDateKey(new Date())}"></div>
+    </div>
+    <div class="field"><label>Payment Mode</label><select id="phpMode">${FIN_PAYMENT_MODES.map(m=>`<option value="${m}">${m}</option>`).join("")}</select></div>
+    <div class="field"><label>Notes</label><input id="phpNotes" placeholder="Optional"></div>
+    <button class="btn btn-primary btn-block" id="phpSave">${icon('wallet',15)} Save Payment &amp; Receipt</button>
+    <button class="btn btn-outline btn-block" id="phpSavePrint" style="margin-top:8px;">${icon('print',15)} Save &amp; Print Receipt</button>
+    <button class="btn btn-outline btn-block" id="phpSaveWa" style="margin-top:8px;">${icon('message',15)} Save &amp; WhatsApp Receipt</button>
+  `);
+  let busy = false;
+  const save = async (after)=>{
+    if(busy) return;
+    const amount = Math.round((parseFloat(document.getElementById("phpAmount").value)||0)*100)/100;
+    if(amount<=0){ showToast("Enter a valid amount"); return; }
+    if(amount > st.balance+0.004 && !confirm("This is more than the balance of "+finMoney(Math.max(st.balance,0),cur)+". Save anyway?")) return;
+    busy = true;
+    const fresh = (await dbGetAll("pharmacySales")).find(s=>s.id===saleId) || sale;
+    fresh.payments = phSalePayments(fresh).map(p=> p.legacy ? Object.assign({}, p, {id: uid("phpay"), legacy: undefined}) : p);
+    const dv = document.getElementById("phpDate").value;
+    const pay = { id: uid("phpay"), receiptNumber: await nextPharmacyReceiptNumber(), amount,
+      mode: document.getElementById("phpMode").value, notes: document.getElementById("phpNotes").value.trim(),
+      date: dv ? new Date(dv+"T"+new Date().toTimeString().slice(0,8)).toISOString() : nowIso() };
+    fresh.payments.push(pay);
+    const s2 = phSaleStatus(fresh); fresh.amountPaid = s2.paid; fresh.balance = s2.balance; fresh.paymentStatus = s2.status;
+    await dbPut("pharmacySales", fresh);
+    logActivity("Pharmacy payment "+pay.receiptNumber+" of "+finMoney(amount,cur)+" for "+(fresh.billNumber||"")+" — "+(fresh.patientName||"Walk-in"), {patientId: fresh.patientId||undefined});
+    showToast("Payment saved · "+pay.receiptNumber);
+    closeSheet();
+    if(after==="print") await printPharmacyReceipt(fresh, pay, cur);
+    if(after==="wa") await phWhatsAppDoc(fresh, ()=>printPharmacyReceipt(fresh, pay, cur), "Pharmacy Receipt", `Receipt ${pay.receiptNumber} — ${finMoney(amount,cur)}`);
+    if(currentPage==="pharmacy") renderPharmacyBody();
+    if(typeof onDone==="function") onDone(fresh);
+  };
+  document.getElementById("phpSave").onclick = ()=> save("");
+  document.getElementById("phpSavePrint").onclick = ()=> save("print");
+  document.getElementById("phpSaveWa").onclick = ()=> save("wa");
+}
+
+async function printPharmacyReceipt(sale, pay, cur){
+  const patient = await phPatientOf(sale);
+  const clinic = await phClinicFor(sale, patient);
+  const pays = phSalePayments(sale).slice().sort((a,b)=> new Date(a.date)-new Date(b.date));
+  const upto = pays.filter(p=> new Date(p.date) <= new Date(pay.date) || p.id===pay.id);
+  const paidToDate = upto.reduce((s,p)=> s+(Number(p.amount)||0), 0);
+  const total = Number(sale.totalAmount)||0;
+  const bodyHtml = `
+    <div style="font-size:14px;line-height:1.7;">
+      <div class="row"><b>Received from</b>${escapeHtml(sale.patientName||"Walk-in")}</div>
+      <div class="row"><b>Against invoice</b>${escapeHtml(sale.billNumber||"")} · ${new Date(sale.date).toLocaleDateString()}</div>
+      <div class="row"><b>Payment mode</b>${escapeHtml(pay.mode||"")}</div>
+      ${pay.notes? `<div class="row"><b>Notes</b>${escapeHtml(pay.notes)}</div>`:""}
+    </div>
+    <table style="margin-top:12px;"><thead><tr><th>Medicines</th><th style="text-align:right;">Amount</th></tr></thead>
+      <tbody>${(sale.items||[]).map(it=>`<tr><td>${escapeHtml(it.name)} × ${it.qty}${phUnitLabel(it)? " "+phUnitLabel(it):""}</td><td style="text-align:right;">${finMoney(it.lineTotal,cur)}</td></tr>`).join("")}</tbody></table>
+    <div style="margin-top:14px;text-align:right;font-size:13px;line-height:1.8;">
+      <div>Invoice total: ${finMoney(total,cur)}</div>
+      <div style="font-size:18px;font-weight:bold;">Amount received: ${finMoney(pay.amount,cur)}</div>
+      <div>Total paid to date: ${finMoney(paidToDate,cur)}</div>
+      <div>Balance: ${finMoney(Math.max(total-paidToDate,0),cur)}</div>
+    </div>`;
+  printDocument({ title:"Pharmacy Receipt", patient: patient || {name: sale.patientName||"Walk-in Customer"}, clinic, docNumber: pay.receiptNumber, docDate: new Date(pay.date).toLocaleDateString(), bodyHtml,
+    ...(sale.doctor ? { signHtml: await buildSignBlock(sale.doctor) } : {}) });
+}
+
+// WhatsApp a pharmacy invoice/receipt: a link to the document for registered
+// patients (same as other PMS documents); walk-ins get a text message.
+async function phWhatsAppDoc(sale, printFn, label, text){
+  const patient = await phPatientOf(sale);
+  if(patient) return sendPdfOnWhatsApp(patient, printFn, label);
+  openWhatsAppComposer({ title: label, toName: sale.patientName||"Walk-in", toNumber:"", message: `${label} ${text||""}`.trim() });
+}
+async function phShareDoc(title, text, printFn){
+  if(navigator.share){ try{ await navigator.share({ title, text }); return; }catch(e){ return; } }
+  printFn(); showToast("Sharing isn't supported here — opened Print instead, use 'Save as PDF' to share the file.");
+}
+
+function openPharmacyReceiptMenu(sale, pay, cur){
+  openSheet(`
+    <button class="sheet-close" onclick="closeSheet()">${icon('close',18)}</button>
+    <h2>${escapeHtml(pay.receiptNumber||"Receipt")}</h2>
+    <div class="note-meta" style="margin-bottom:12px;">${escapeHtml(sale.patientName||"Walk-in")} · ${new Date(pay.date).toLocaleDateString()} · ${finMoney(pay.amount,cur)} (${escapeHtml(pay.mode||"")}) · for ${escapeHtml(sale.billNumber||"")}</div>
+    <div class="list-card">
+      <div class="list-row" id="prmPrint" style="cursor:pointer;"><span class="row-ico">${icon('print',18)}</span><span class="txt">Print Receipt</span><span class="chev">${icon('chevron',16)}</span></div>
+      <div class="list-row" id="prmShare" style="cursor:pointer;"><span class="row-ico">${icon('share',18)}</span><span class="txt">Share</span><span class="chev">${icon('chevron',16)}</span></div>
+      <div class="list-row" id="prmWa" style="cursor:pointer;"><span class="row-ico">${icon('message',18)}</span><span class="txt">WhatsApp link</span><span class="chev">${icon('chevron',16)}</span></div>
+      <div class="list-row" id="prmEmail" style="cursor:pointer;"><span class="row-ico">${icon('mail',18)}</span><span class="txt">Email</span><span class="chev">${icon('chevron',16)}</span></div>
+      <div class="list-row" id="prmDelete" style="cursor:pointer;color:var(--red);"><span class="row-ico">${icon('trash',18)}</span><span class="txt">Delete Receipt</span><span class="chev">${icon('chevron',16)}</span></div>
+    </div>
+  `);
+  const pf = ()=> printPharmacyReceipt(sale, pay, cur);
+  document.getElementById("prmPrint").onclick = ()=>{ closeSheet(); pf(); };
+  document.getElementById("prmShare").onclick = ()=>{ closeSheet(); phShareDoc(pay.receiptNumber||"Pharmacy Receipt", `Pharmacy receipt ${pay.receiptNumber||""} for ${sale.patientName||"Walk-in"} — ${finMoney(pay.amount,cur)} received (${pay.mode||""}) against ${sale.billNumber||""}`, pf); };
+  document.getElementById("prmWa").onclick = ()=>{ closeSheet(); phWhatsAppDoc(sale, pf, "Pharmacy Receipt", `${pay.receiptNumber||""} — ${finMoney(pay.amount,cur)}`); };
+  document.getElementById("prmEmail").onclick = async ()=>{ closeSheet(); const p = await phPatientOf(sale); if(p) sendPdfByEmail(p, pf, "Pharmacy Receipt"); else showToast("Add this sale to a registered patient to email the receipt"); };
+  document.getElementById("prmDelete").onclick = async ()=>{
+    if(!confirm("Delete receipt "+(pay.receiptNumber||"")+" ("+finMoney(pay.amount,cur)+")? The invoice will show this amount as unpaid again.")) return;
+    const fresh = (await dbGetAll("pharmacySales")).find(s=>s.id===sale.id) || sale;
+    fresh.payments = phSalePayments(fresh).filter(p=> p.id!==pay.id).map(p=> p.legacy ? Object.assign({}, p, {id: uid("phpay"), legacy: undefined}) : p);
+    if(pay.legacy) fresh.payments = [];
+    const s2 = phSaleStatus(fresh); fresh.amountPaid = s2.paid; fresh.balance = s2.balance; fresh.paymentStatus = s2.status;
+    await dbPut("pharmacySales", fresh);
+    logActivity("Deleted pharmacy receipt "+(pay.receiptNumber||"")+" for "+(fresh.billNumber||""), {patientId: fresh.patientId||undefined});
+    showToast("Receipt deleted"); closeSheet();
+    if(currentPage==="pharmacy") renderPharmacyBody();
+  };
 }
 
 async function printPharmacyBill(sale, cur){
@@ -36839,8 +37033,9 @@ async function printPharmacyBill(sale, cur){
     <table><thead><tr><th>Product</th><th>Qty</th><th>MRP</th><th>Price</th><th>Amount</th></tr></thead>
     <tbody>${(sale.items||[]).map(it=>`<tr><td>${escapeHtml(it.name)}${it.unitType==="tablet"&&it.packSize>1? `<div style="font-size:10.5px;color:#666;">Loose tablets (strip of ${it.packSize})</div>`:""}</td><td>${it.qty}${phUnitLabel(it)? " "+phUnitLabel(it):""}</td><td>${finMoney(it.mrp,cur)}</td><td>${finMoney(it.price,cur)}</td><td>${finMoney(it.lineTotal,cur)}</td></tr>`).join("")}</tbody></table>
     <div style="margin-top:14px;text-align:right;font-size:13px;">
-      <div style="font-size:16px;font-weight:bold;">Total: ${finMoney(sale.totalAmount||0,cur)}</div>
-      ${sale.mode? `<div style="margin-top:4px;color:#666;">Paid via ${escapeHtml(sale.mode)}</div>`:""}
+      <div style="font-size:16px;font-weight:bold;">Invoice Total: ${finMoney(sale.totalAmount||0,cur)}</div>
+      ${phSalePayments(sale).map(p=>`<div style="margin-top:3px;color:#444;">Paid ${new Date(p.date).toLocaleDateString()} · ${escapeHtml(p.receiptNumber||"")} · ${escapeHtml(p.mode||"")}: ${finMoney(p.amount,cur)}</div>`).join("")}
+      <div style="margin-top:4px;font-weight:600;">${phSaleStatus(sale).balance>0.004? "Balance Due: "+finMoney(phSaleStatus(sale).balance,cur) : "Status: Paid"}</div>
     </div>
   `;
   // Same letterhead as every other print: the patient's clinic, else the
@@ -36854,7 +37049,7 @@ async function printPharmacyBill(sale, cur){
   }
   if(!clinic && selectedClinicId && selectedClinicId!=="ALL") clinic = clinics.find(c=>c.id===selectedClinicId);
   if(!clinic) clinic = clinics[0];
-  printDocument({ title:"Pharmacy Bill", patient: patient || (sale.patientId? {name:sale.patientName} : {name:"Walk-in Customer"}), clinic, docNumber: sale.billNumber, docDate: new Date(sale.date).toLocaleDateString(), bodyHtml,
+  printDocument({ title:"Pharmacy Invoice", patient: patient || (sale.patientId? {name:sale.patientName} : {name:"Walk-in Customer"}), clinic, docNumber: sale.billNumber, docDate: new Date(sale.date).toLocaleDateString(), bodyHtml,
     ...(sale.doctor ? { signHtml: await buildSignBlock(sale.doctor) } : {}) });
 }
 // ---------------------------------------------------------
