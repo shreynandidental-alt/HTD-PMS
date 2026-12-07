@@ -1833,7 +1833,7 @@
   const TOMBS = "syncDeletes";
   // Small lists written by outside pages (website booking form, consent
   // page) without the time stamp: keep the plain live listener for these.
-  const FULL_LIVE = new Set(["onlineBookings","consentSubmissions","cronRuns"]);
+  const FULL_LIVE = new Set(["onlineBookings","consentSubmissions","cronRuns","rvgInbox"]);
   // History logs are only ever added to, never edited, so a computer that
   // already has them cached doesn't need to download them all again.
   const APPEND_ONLY = new Set(["activityLog","notificationLog","commsLog","inventoryLog"]);
@@ -2005,7 +2005,7 @@
   // ---- Audit trail: every save / delete is recorded (who, when, what changed).
   // Runs in the background after the real save, so it never slows anything down
   // and a failure here never blocks the save itself.
-  const AUDIT_SKIP = new Set(["auditLog","activityLog","notificationLog","commsLog","cronRuns","communicationQueue","syncDeletes","automationLog","publicReceipts","teamChatMessages","directMessages","onlineBookings","consentSubmissions"]);
+  const AUDIT_SKIP = new Set(["auditLog","activityLog","notificationLog","commsLog","cronRuns","communicationQueue","syncDeletes","automationLog","publicReceipts","teamChatMessages","directMessages","onlineBookings","consentSubmissions","rvgInbox"]);
   const AUDIT_IGNORE = new Set(["_ts","updatedAt","id","lastSyncedAt","lastSeenAt"]);
   const auditVal = (v)=>{
     if(v===undefined || v===null) return null;
@@ -40916,6 +40916,106 @@ setupLogin(async function boot(){
     document.addEventListener("fbAuthChanged", function(e){ if(e.detail && e.detail.user) R.start(); });
   }
 
+
+  /* ---------- Operatory PC -> online PMS (no PMS needed on the X-ray PC) ----------
+     "HTD X-ray Uploader" on the operatory PC posts each exported image to
+     /api/rvg-upload, which stores it and adds a note to "rvgInbox". Any open
+     PMS files those notes into the matching patient's Files here. */
+  R.cloudUnmatched = []; R.cloudBusy = false; R.cloudToldUnmatched = {};
+  R.fileCloudItem = async function(item, patient){
+    var isPhoto = item.modality === "PHOTO";
+    var store = isPhoto ? "patientDocuments" : "xrays";
+    var key = item.rvgImageId || item.id;
+    var existing = (await dbGetAll(store)).filter(function(x){ return x.patientId === patient.id && x.rvgImageId === key; });
+    if(existing.length){ try{ await dbDelete("rvgInbox", item.id); }catch(_){} return "duplicate"; }
+    var img = item.imageUrl || item.imageData;
+    if(!img) return "noimage";
+    var date = itemDateIso(item), ymd = date.slice(0, 10), tooth = String(item.tooth || "");
+    var notes = [item.notes, "From RVG Imaging" + (item.source ? " (" + item.source + ")" : "") + (item.pcName ? " · " + item.pcName : "")].filter(Boolean).join(" · ");
+    if(isPhoto){
+      await dbAdd("patientDocuments", { id: uid("doc"), patientId: patient.id, category: "Intraoral Photo",
+        name: "Intraoral photo" + (tooth ? " - tooth " + tooth : "") + " - " + ymd + ".jpg",
+        mimeType: "image/jpeg", date: date, fileData: img, notes: notes, source: "RVG Imaging", rvgImageId: key });
+    }else{
+      await dbAdd("xrays", { id: uid("xray"), patientId: patient.id, category: "IOPA", tooth: tooth, date: date, imageData: img, notes: notes,
+        clinicId: (typeof currentUserRestrictedClinicId !== "undefined" && currentUserRestrictedClinicId) || patient.preferredClinicId || "",
+        source: "RVG Imaging", rvgImageId: key });
+    }
+    try{ await dbDelete("rvgInbox", item.id); }catch(_){}
+    try{ logActivity((isPhoto ? "Intraoral photo" : "X-ray") + " received from the operatory PC for " + patient.name, { patientId: patient.id }); }catch(_){}
+    return "saved";
+  };
+  R.pollCloud = async function(){
+    if(R.cloudBusy || !signedIn()) return { skipped: true };
+    R.cloudBusy = true;
+    var result = { saved: 0, unmatched: 0 };
+    try{
+      var items = (await dbGetAll("rvgInbox")).filter(function(x){ return x && (x.imageUrl || x.imageData); })
+        .sort(function(a, b){ return String(a.createdAt).localeCompare(String(b.createdAt)); });
+      R.cloudUnmatched = [];
+      if(!items.length) return result;
+      var patients = await dbGetAll("patients"), touched = {};
+      for(var i = 0; i < items.length; i++){
+        var it = items[i], p = R.matchPatient(it, patients);
+        if(!p){
+          R.cloudUnmatched.push(it); result.unmatched++;
+          if(!R.cloudToldUnmatched[it.id]){ R.cloudToldUnmatched[it.id] = true; try{ showToast("X-ray from the operatory for \"" + (it.patientName || "?") + "\" needs a patient - open the patient > Files"); }catch(_){} }
+          continue;
+        }
+        try{
+          if(await R.fileCloudItem(it, p) === "saved"){
+            result.saved++; touched[p.id] = true;
+            try{ showToast((it.modality === "PHOTO" ? "Intraoral photo" : "X-ray") + " from the operatory saved to " + p.name + " > Files"); }catch(_){}
+          }
+        }catch(e){ console.warn("rvg cloud file", e); }
+      }
+      Object.keys(touched).forEach(refreshOpenFiles);
+      return result;
+    }catch(e){ console.warn("rvg cloud poll", e); return result; }
+    finally{ R.cloudBusy = false; }
+  };
+  var cloudTimer = null;
+  function cloudLoop(){ clearTimeout(cloudTimer); cloudTimer = setTimeout(async function(){ if(signedIn()) await R.pollCloud(); cloudLoop(); }, 12000); }
+  if(typeof document !== "undefined" && document.addEventListener){
+    document.addEventListener("fbAuthChanged", function(e){ if(e.detail && e.detail.user) cloudLoop(); });
+  }
+  function newUploadKey(){
+    var A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", a = new Uint32Array(20), out = "";
+    crypto.getRandomValues(a);
+    for(var i = 0; i < 20; i++){ out += A[a[i] % A.length]; if(i % 5 === 4 && i < 19) out += "-"; }
+    return out;
+  }
+  R.openUploadSetup = async function(){
+    var s = (await dbGetAll("settings"))[0] || {};
+    var key = s.rvgUploadKey || "";
+    var html = '<button class="sheet-close" onclick="closeSheet()">' + icon('close',18) + '</button>' +
+      '<h2>Operatory PC → online PMS</h2>' +
+      '<p style="margin-bottom:10px;">X-rays you click <b>Export to PMS</b> on in RVG Imaging go straight to the online PMS — the PMS doesn\'t need to be open on the operatory PC, and they appear in the patient\'s Files on every device.</p>' +
+      '<div class="section-title">1 · Upload key</div>' +
+      (key ? '<div class="list-card" style="padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><code id="rvgUpKey" style="font-size:17px;font-weight:700;flex:1;">' + esc(key) + '</code><button class="btn btn-outline" id="rvgUpCopy">Copy</button><button class="btn btn-outline" id="rvgUpNew">New key</button></div>'
+           : '<button class="btn btn-primary btn-block" id="rvgUpNew">Create upload key</button>') +
+      '<div class="section-title" style="margin-top:14px;">2 · On the operatory PC</div>' +
+      '<ol style="padding-left:20px;line-height:1.7;font-size:14px;">' +
+        '<li>Download <a href="/tools/HTD-Xray-Uploader.zip" download><b>HTD X-ray Uploader</b></a> and unzip it (e.g. to Documents).</li>' +
+        '<li>Double-click <b>Install.cmd</b>. It asks for this upload key, and the RVG <b>link key</b> and <b>port</b> from RVG Imaging (Settings › This computer).</li>' +
+        '<li>Done — it starts with Windows and runs quietly. In RVG Imaging keep <b>Export to PMS</b> ticked.</li>' +
+      '</ol>' +
+      '<p style="font-size:12.5px;color:var(--grey);">Images are matched to patients by mobile number, then name. Any that can\'t be matched wait in the patient\'s Files › RVG Imaging to be added by hand.</p>';
+    openSheet(html);
+    var nb = document.getElementById("rvgUpNew");
+    if(nb) nb.onclick = async function(){
+      if(key && !confirm("Make a new key? The operatory PC will need the new key (run Install.cmd again).")) return;
+      var st = (await dbGetAll("settings"))[0];
+      if(!st){ showToast("Settings not loaded yet - try again"); return; }
+      st.rvgUploadKey = newUploadKey();
+      await dbPut("settings", st);
+      showToast("Upload key saved");
+      R.openUploadSetup();
+    };
+    var cb = document.getElementById("rvgUpCopy");
+    if(cb) cb.onclick = function(){ try{ navigator.clipboard.writeText(key); showToast("Copied"); }catch(_){ showToast("Select the key and copy it"); } };
+  };
+
   // ---------- Files tab panel ----------
   function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
 
@@ -40929,11 +41029,40 @@ setupLogin(async function boot(){
           '<b style="flex:1;min-width:160px;">RVG Imaging</b>' +
           '<span id="rvgStatus" style="font-size:12px;opacity:.8;">' + (linked ? "Checking..." : "Not linked") + '</span>' +
           (linked ? '<button class="btn btn-outline" id="rvgGet">Get images now</button>' : '') +
-          '<button class="btn btn-outline" id="rvgLink">' + (linked ? "Link settings" : "Link RVG Imaging") + '</button>' +
+          '<button class="btn btn-outline" id="rvgLink">' + (linked ? "Link settings" : "Link (same PC)") + '</button>' +
+          '<button class="btn btn-primary" id="rvgCloud">Operatory PC upload</button>' +
         '</div>' +
+        '<div id="rvgCloudList"></div>' +
         '<div id="rvgUnmatched"></div>' +
       '</div>');
     var statusEl = body.querySelector("#rvgStatus"), listEl = body.querySelector("#rvgUnmatched");
+    body.querySelector("#rvgCloud").onclick = function(){ R.openUploadSetup(); };
+    (async function(){
+      await R.pollCloud();
+      var cl = body.querySelector("#rvgCloudList"); if(!cl) return;
+      if(!linked && statusEl){ statusEl.textContent = R.cloudUnmatched.length ? R.cloudUnmatched.length + " from the operatory waiting for a patient" : "Operatory uploads are filed automatically"; }
+      cl.innerHTML = R.cloudUnmatched.map(function(it){
+        return '<div class="list-row" style="gap:10px;">' +
+          '<img src="' + esc(it.imageUrl || it.imageData) + '" style="width:56px;height:56px;object-fit:cover;border-radius:6px;background:#111;">' +
+          '<span class="txt">' + esc(it.modality === "PHOTO" ? "Photo" : "X-ray") + " from the operatory for <b>" + esc(it.patientName || "?") + "</b>" +
+            (it.mobile ? " · " + esc(it.mobile) : "") + (it.tooth ? " · tooth " + esc(it.tooth) : "") + " · " + esc(it.examDate || "") + '</span>' +
+          '<button class="btn btn-primary" data-rvgcadd="' + esc(it.id) + '">Add to this patient</button>' +
+        '</div>';
+      }).join("");
+      cl.querySelectorAll("[data-rvgcadd]").forEach(function(btn){
+        btn.onclick = async function(){
+          var it = R.cloudUnmatched.find(function(x){ return x.id === btn.dataset.rvgcadd; });
+          if(!it || !patient) return;
+          if(!confirm("Add this X-ray (sent for \"" + (it.patientName || "?") + "\") to " + patient.name + "'s Files?")) return;
+          btn.disabled = true;
+          try{
+            var how = await R.fileCloudItem(it, patient);
+            showToast(how === "saved" ? "Saved to " + patient.name + " > Files" : "Already in this patient's Files");
+            if(typeof renderFilesTab === "function") renderFilesTab(body, patientId, patient);
+          }catch(e){ showToast("Couldn't save: " + ((e && e.message) || e)); btn.disabled = false; }
+        };
+      });
+    })();
 
     body.querySelector("#rvgLink").onclick = function(){
       var k = prompt("Paste the PMS link key from RVG Imaging (Settings > This computer).\nLeave empty to unlink.", R.key());
