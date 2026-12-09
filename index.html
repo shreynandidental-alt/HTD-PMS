@@ -26183,9 +26183,9 @@ async function openTierChangeSheet(pid, onDone){
 // ---------- Bonus Upgrade ----------
 // A free upgrade to Gold for loyal patients: +500 bonus points, a free whitening
 // toothpaste, a ₹20,000 Invisalign coupon and priority appointments. Sent on
-// WhatsApp as template "membership_upgrade" ({{1}} = patient name).
-const BONUS_UPGRADE = { tier:"Gold", points:500, invisalignOff:20000, template:"membership_upgrade" };
-function bonusUpgradeTemplateName(){ try{ return localStorage.getItem("htdBonusUpgradeTpl") || BONUS_UPGRADE.template; }catch(e){ return BONUS_UPGRADE.template; } }
+// WhatsApp as template "membership_ugrade" ({{1}} = patient name).
+const BONUS_UPGRADE = { tier:"Gold", points:500, invisalignOff:20000, template:"membership_ugrade" };
+function bonusUpgradeTemplateName(){ try{ const v = localStorage.getItem("htdBonusUpgradeTpl"); return (v && v!=="membership_upgrade") ? v : BONUS_UPGRADE.template; }catch(e){ return BONUS_UPGRADE.template; } }
 function bonusUpgradeChip(p){
   const b = p && p.bonusUpgrade; if(!b) return "";
   return `<span class="ais-badge" style="background:#fef3c7;color:#92400e;" title="Bonus Upgrade on ${new Date(b.date).toLocaleDateString()}">🎁 Bonus · ⭐ Priority</span>`;
