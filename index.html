@@ -5344,6 +5344,7 @@ async function renderPatientProfileSheet(id){
           <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
             ${membershipBadge(p.membershipTier)}
             ${statusBadge(p.status)}
+            ${p.priorityAppointments? `<span class="status-pill" title="Priority appointments (Gold Bonus Upgrade)" style="background:#FEF3C7;color:#92400E;">⭐ Priority</span>` : ""}
             <span id="ppLoyPts" class="status-pill" title="Loyalty points available — tap to open" style="display:none;cursor:pointer;background:#FFF4D6;color:#8A5A00;"></span>
           </div>
           <div class="profile-bill-summary" id="headerBillSummary">
@@ -26168,6 +26169,94 @@ async function openTierChangeSheet(pid, onDone){
   };
 }
 
+// ---------- Bonus Upgrade ----------
+// A free upgrade to Gold for loyal patients: +500 bonus points, a free whitening
+// toothpaste, a ₹20,000 Invisalign coupon and priority appointments. Sent on
+// WhatsApp as template "membership_upgrade" ({{1}} = patient name).
+const BONUS_UPGRADE = { tier:"Gold", points:500, invisalignOff:20000, template:"membership_upgrade" };
+function bonusUpgradeTemplateName(){ try{ return localStorage.getItem("htdBonusUpgradeTpl") || BONUS_UPGRADE.template; }catch(e){ return BONUS_UPGRADE.template; } }
+function bonusUpgradeChip(p){
+  const b = p && p.bonusUpgrade; if(!b) return "";
+  return `<span class="ais-badge" style="background:#fef3c7;color:#92400e;" title="Bonus Upgrade on ${new Date(b.date).toLocaleDateString()}">🎁 Bonus · ⭐ Priority</span>`;
+}
+async function openBonusUpgradeSheet(pid, onDone){
+  const ctx = await crmLoad(true);
+  const p = ctx.pById[pid]; if(!p) return;
+  const pt = ctx.points(pid);
+  const rank = t=> CRM_TIERS.indexOf(t);
+  const keepTier = rank(pt.tier) > rank(BONUS_UPGRADE.tier);   // already Platinum/Diamond: don't move them down
+  const newTier = keepTier ? pt.tier : BONUS_UPGRADE.tier;
+  const prev = p.bonusUpgrade;
+  const first = (p.name||"").split(" ")[0] || p.name || "";
+  const hasNo = !!(p.whatsappNumber||p.mobile);
+  const preview = `Congratulations ${first}! 🎉 As one of our most loyal patients, you've received a *FREE upgrade to Gold Membership* at Healing Touch Dental.\n\nYour Gold benefits:\n✨ 500 bonus reward points\n🪥 A free whitening toothpaste\n😁 ₹20,000 off Invisalign\n⭐ Priority appointments\n\nThank you for trusting us with your smile! 😊\n— Dr. Shrey Nandi, Healing Touch Dental`;
+  openSheet(`
+    <button class="sheet-close" onclick="closeSheet()">${icon('close',18)}</button>
+    <h2>🎁 Bonus Upgrade</h2>
+    <p style="margin-bottom:8px;"><b>${escapeHtml(p.name)}</b> · now ${crmTierBadge(pt.tier)} · ${pt.balance.toLocaleString("en-IN")} points</p>
+    ${prev? `<div class="ais-err" style="margin-bottom:10px;">${escapeHtml(first)} already got a Bonus Upgrade on ${new Date(prev.date).toLocaleDateString()}. Giving it again adds another 500 points and another Invisalign coupon.</div>` : ""}
+    <div class="ais-card" style="margin-bottom:10px;">
+      <div class="ais-card-title">Free upgrade to ${crmTierBadge("Gold")} with these benefits</div>
+      <div style="display:grid;gap:6px;font-size:13.5px;">
+        <div>✨ <b>+${BONUS_UPGRADE.points} bonus points</b> <span style="color:var(--grey);">(worth ₹${(BONUS_UPGRADE.points*(Number(ctx.cfg.pointValue)||0)).toLocaleString("en-IN")})</span></div>
+        <div>🪥 <b>Free whitening toothpaste</b> <label style="margin-left:8px;font-size:12.5px;"><input type="checkbox" id="buPaste"> handed over now</label></div>
+        <div>😁 <b>₹${BONUS_UPGRADE.invisalignOff.toLocaleString("en-IN")} off Invisalign</b> <span style="color:var(--grey);">— a one-time coupon for ${escapeHtml(first)}, valid 1 year</span></div>
+        <div>⭐ <b>Priority appointments</b> <span style="color:var(--grey);">— shown as a ⭐ Priority tag on the patient</span></div>
+      </div>
+      ${keepTier? `<p style="font-size:12px;color:var(--grey);margin:8px 0 0;">${escapeHtml(first)} is already ${pt.tier}, so the tier stays ${pt.tier}; the benefits are still added.</p>` : ""}
+    </div>
+    <div class="field"><label>WhatsApp message preview <span style="font-weight:400;color:var(--grey);">(the API sends the approved template — patient name as {{1}})</span></label><textarea id="buMsg" rows="7">${escapeHtml(preview)}</textarea></div>
+    <div class="field"><label>Template name</label><input id="buTpl" value="${escapeAttr(bonusUpgradeTemplateName())}"></div>
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:10px;"><input type="checkbox" id="buSendWa" ${hasNo?'checked':'disabled'}> Send on WhatsApp${hasNo?'':' (no number on file)'}</label>
+    <button class="btn btn-primary btn-block" id="buSave">🎁 Give Bonus Upgrade</button>
+  `);
+  let busy = false;
+  document.getElementById("buSave").onclick = async ()=>{
+    if(busy) return; busy = true;
+    const btn = document.getElementById("buSave"); btn.disabled = true; btn.textContent = "Saving…";
+    try{
+      const by = (typeof fbCurrentUserEmail!=="undefined" && fbCurrentUserEmail)||"";
+      const pasteNow = document.getElementById("buPaste").checked;
+      const tpl = (document.getElementById("buTpl").value||"").trim() || BONUS_UPGRADE.template;
+      try{ localStorage.setItem("htdBonusUpgradeTpl", tpl); }catch(e){}
+      // Invisalign coupon
+      const code = await generateCouponCode(p);
+      const vt = new Date(); vt.setFullYear(vt.getFullYear()+1);
+      const coupon = { id: uid("coupon"), code, patientId: p.id, patientName: p.name, discountType:"flat", discountValue: BONUS_UPGRADE.invisalignOff, validTill: toDateKey(vt), treatments:["Invisalign"], reusable:false,
+        terms:`Gold Bonus Upgrade — ₹${BONUS_UPGRADE.invisalignOff.toLocaleString("en-IN")} off Invisalign. One-time use.`, status:"Active", source:"bonusUpgrade", createdAt: nowIso(), createdBy: by };
+      await dbPut("coupons", coupon);
+      // Patient: tier, priority, benefits record
+      const fresh = (await dbGetAll("patients")).find(x=>x.id===pid) || p;
+      if(!keepTier) fresh.loyaltyTierOverride = BONUS_UPGRADE.tier;
+      fresh.priorityAppointments = true;
+      fresh.bonusUpgrade = { date: nowIso(), by, tier: newTier, points: BONUS_UPGRADE.points, couponId: coupon.id, couponCode: code, invisalignOff: BONUS_UPGRADE.invisalignOff,
+        toothpasteGiven: pasteNow, toothpasteGivenAt: pasteNow? nowIso() : "" };
+      fresh.loyaltyTierChangedAt = nowIso(); fresh.updatedAt = nowIso();
+      await dbPut("patients", fresh);
+      // Points + history
+      await dbPut("loyaltyLedger", { id: uid("loy"), patientId: pid, patientName: p.name, points: BONUS_UPGRADE.points, type: "bonus", note: "Bonus Upgrade — 500 bonus points", date: nowIso(), by });
+      await dbPut("loyaltyLedger", { id: uid("loy"), patientId: pid, patientName: p.name, points: 0, type: "tier", note: keepTier? `Bonus Upgrade (stays ${pt.tier})` : `Bonus Upgrade to Gold (free)`, date: nowIso(), by, couponCode: code });
+      crmCtxCache = null;
+      logActivity(`Bonus Upgrade for ${p.name}: ${newTier}, +${BONUS_UPGRADE.points} points, Invisalign coupon ${code}${pasteNow?", whitening toothpaste given":""}, priority appointments`, {patientId: pid});
+      showSuccessTick("Bonus Upgrade given", p.name+" · coupon "+code);
+      const msg = document.getElementById("buMsg").value.trim();
+      const send = document.getElementById("buSendWa").checked;
+      closeSheet();
+      if(send) openWhatsAppComposer({ title: "Bonus Upgrade — Gold", toName: p.name, toNumber: p.whatsappNumber||p.mobile, patientId: p.id, recipientType: "Patient",
+        message: msg, templateName: tpl, templateParams: [p.name||""] });
+      if(typeof onDone==="function") onDone();
+    }catch(e){ console.warn(e); showToast("Couldn't give Bonus Upgrade: "+(e.message||e)); btn.disabled = false; btn.textContent = "🎁 Give Bonus Upgrade"; }
+    busy = false;
+  };
+}
+async function markBonusToothpasteGiven(pid){
+  const fresh = (await dbGetAll("patients")).find(x=>x.id===pid); if(!fresh || !fresh.bonusUpgrade) return;
+  fresh.bonusUpgrade.toothpasteGiven = true; fresh.bonusUpgrade.toothpasteGivenAt = nowIso(); fresh.updatedAt = nowIso();
+  await dbPut("patients", fresh); crmCtxCache = null;
+  logActivity(`Whitening toothpaste (Bonus Upgrade) given to ${fresh.name}`, {patientId: pid});
+  showToast("Toothpaste marked as given");
+}
+
 async function renderCrm(){
   const main = document.getElementById("main");
   const tabs = ["Overview","Loyalty","Referrals","Campaigns","Automations","Settings"];
@@ -26217,15 +26306,18 @@ CRM_RENDER.Loyalty = async (body)=>{
   const nq = normalizeStr(crmLoySearch);
   const rows = ctx.core.patients.filter(p=> !nq || normalizeStr(p.name).includes(nq) || (p.mobile||"").includes(crmLoySearch)).map(p=>({p, ...ctx.points(p.id)})).sort((a,b)=> b.balance-a.balance || b.lifetime-a.lifetime).slice(0,150);
   body.innerHTML = `
-    <div class="search-bar" style="margin-bottom:10px;"><span class="icon-btn" style="background:none;color:var(--grey);">${icon('search',18)}</span><input id="crmLoyQ" placeholder="Search patient by name or mobile…" value="${escapeAttr(crmLoySearch)}"></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;"><div class="search-bar" style="flex:1;margin:0;"><span class="icon-btn" style="background:none;color:var(--grey);">${icon('search',18)}</span><input id="crmLoyQ" placeholder="Search patient by name or mobile…" value="${escapeAttr(crmLoySearch)}"></div>
+      <button class="btn btn-primary btn-sm" id="crmBonusUp" title="Free upgrade to Gold: 500 bonus points, whitening toothpaste, ₹20,000 off Invisalign, priority appointments">🎁 Bonus Upgrade</button></div>
     <div class="ais-table-wrap" style="max-height:560px;"><table class="ais-table"><thead><tr><th>Patient</th><th>Tier</th><th>Points balance</th><th>Earned</th><th>Referral</th><th>Redeemed</th><th></th></tr></thead><tbody>
-    ${rows.map(r=>`<tr><td><b>${escapeHtml(r.p.name)}</b><br><small>${escapeHtml(r.p.mobile||"")}${r.p.marketingOptOut? " · 🚫 no marketing":""}</small></td><td>${crmTierBadge(r.tier)}</td><td><b>${r.balance.toLocaleString("en-IN")}</b></td><td>${r.earned}</td><td>${r.refPts}</td><td>${-r.minus}</td>
-      <td style="white-space:nowrap;"><button class="btn btn-outline btn-sm" data-loytier="${r.p.id}" title="Upgrade / downgrade tier">⇅ Tier</button> <button class="btn btn-outline btn-sm" data-loyopen="${r.p.id}">Open</button></td></tr>`).join("") || `<tr><td colspan="7" class="ais-empty">No patients found</td></tr>`}
+    ${rows.map(r=>`<tr><td><b>${escapeHtml(r.p.name)}</b><br><small>${escapeHtml(r.p.mobile||"")}${r.p.marketingOptOut? " · 🚫 no marketing":""}</small></td><td>${crmTierBadge(r.tier)} ${bonusUpgradeChip(r.p)}</td><td><b>${r.balance.toLocaleString("en-IN")}</b></td><td>${r.earned}</td><td>${r.refPts}</td><td>${-r.minus}</td>
+      <td style="white-space:nowrap;"><button class="btn btn-outline btn-sm" data-loybonus="${r.p.id}" title="Bonus Upgrade to Gold">🎁</button> <button class="btn btn-outline btn-sm" data-loytier="${r.p.id}" title="Upgrade / downgrade tier">⇅ Tier</button> <button class="btn btn-outline btn-sm" data-loyopen="${r.p.id}">Open</button></td></tr>`).join("") || `<tr><td colspan="7" class="ais-empty">No patients found</td></tr>`}
     </tbody></table></div>`;
   const q = document.getElementById("crmLoyQ");
   q.oninput = ()=>{ crmLoySearch = q.value; clearTimeout(q._t); q._t = setTimeout(async ()=>{ await CRM_RENDER.Loyalty(body); const n = document.getElementById("crmLoyQ"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
   body.querySelectorAll("[data-loyopen]").forEach(b=> b.onclick = ()=> openLoyaltyCard(b.dataset.loyopen));
   body.querySelectorAll("[data-loytier]").forEach(b=> b.onclick = ()=> openTierChangeSheet(b.dataset.loytier, ()=> CRM_RENDER.Loyalty(body)));
+  body.querySelectorAll("[data-loybonus]").forEach(b=> b.onclick = ()=> openBonusUpgradeSheet(b.dataset.loybonus, ()=> CRM_RENDER.Loyalty(body)));
+  document.getElementById("crmBonusUp").onclick = ()=> openPatientPickerThen("Bonus Upgrade — choose patient", (pat)=> openBonusUpgradeSheet(pat.id, ()=> CRM_RENDER.Loyalty(body)));
 };
 async function openLoyaltyCard(pid){
   const ctx = await crmLoad(true);
@@ -26236,8 +26328,13 @@ async function openLoyaltyCard(pid){
   const months = Object.entries(ctx.paidByMonth[pid]||{}).sort((a,b)=> b[0].localeCompare(a[0])).slice(0,12);
   openSheet(`
     <button class="sheet-close" onclick="closeSheetOrReturn()">${icon('close',18)}</button>
-    <div class="crm-card"><div><div class="crm-card-name">${escapeHtml(p.name)}</div><div>${crmTierBadge(pt.tier)} <button type="button" id="loyTierBtn" style="margin-left:6px;font-size:11.5px;padding:3px 10px;border-radius:12px;border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.18);color:inherit;cursor:pointer;">⇅ Upgrade / Downgrade</button></div></div>
+    <div class="crm-card"><div><div class="crm-card-name">${escapeHtml(p.name)}</div><div>${crmTierBadge(pt.tier)} <button type="button" id="loyTierBtn" style="margin-left:6px;font-size:11.5px;padding:3px 10px;border-radius:12px;border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.18);color:inherit;cursor:pointer;">⇅ Upgrade / Downgrade</button> <button type="button" id="loyBonusBtn" style="margin-left:4px;font-size:11.5px;padding:3px 10px;border-radius:12px;border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.18);color:inherit;cursor:pointer;">🎁 Bonus Upgrade</button></div></div>
       <div style="text-align:right;"><div class="crm-card-pts">${pt.balance.toLocaleString("en-IN")}</div><div style="font-size:11px;opacity:.85;">points · worth ₹${(pt.balance*cfg.pointValue).toLocaleString("en-IN")}</div></div></div>
+    ${p.bonusUpgrade? `<div class="ais-card" style="margin-top:10px;background:#fffbeb;"><div class="ais-card-title">🎁 Bonus Upgrade · ${new Date(p.bonusUpgrade.date).toLocaleDateString()}</div>
+      <div style="display:grid;gap:4px;font-size:13px;"><div>✨ +${p.bonusUpgrade.points||500} bonus points</div>
+      <div>🪥 Whitening toothpaste: ${p.bonusUpgrade.toothpasteGiven? `<b style="color:#166534;">given${p.bonusUpgrade.toothpasteGivenAt? " "+new Date(p.bonusUpgrade.toothpasteGivenAt).toLocaleDateString():""}</b>` : `<b style="color:#b45309;">to be given</b> <button class="btn btn-outline btn-sm" id="loyPasteBtn" style="margin-left:6px;">Mark given</button>`}</div>
+      <div>😁 ₹${(p.bonusUpgrade.invisalignOff||20000).toLocaleString("en-IN")} off Invisalign — coupon <b>${escapeHtml(p.bonusUpgrade.couponCode||"")}</b></div>
+      <div>⭐ Priority appointments</div></div></div>` : ""}
     <div class="ais-kpis" style="margin-top:10px;"><div class="ais-kpi"><b>${pt.earned}</b><span>From payments</span></div><div class="ais-kpi" style="--k:#db2777;"><b>${pt.refPts}</b><span>Referral bonus (${pt.refs} joined)</span></div><div class="ais-kpi" style="--k:#7c3aed;"><b>${pt.plus}</b><span>Bonus added</span></div><div class="ais-kpi" style="--k:#b42318;"><b>${-pt.minus}</b><span>Redeemed / removed</span></div></div>
     <div class="field-row"><div class="field"><label>Redeem points</label><input type="number" id="loyRedeem" min="${cfg.minRedeem}" max="${pt.balance}" step="10" placeholder="Min ${cfg.minRedeem}"></div>
       <div class="field"><label>&nbsp;</label><button class="btn btn-primary btn-block" id="loyRedeemBtn" ${pt.balance<cfg.minRedeem?'disabled':''}>Create ₹ coupon</button></div></div>
@@ -26255,6 +26352,8 @@ async function openLoyaltyCard(pid){
   `);
   aisAnimate(document.getElementById("sheetOverlay")||document);
   document.getElementById("loyTierBtn").onclick = ()=> openTierChangeSheet(pid, ()=> openLoyaltyCard(pid));
+  document.getElementById("loyBonusBtn").onclick = ()=> openBonusUpgradeSheet(pid, ()=> openLoyaltyCard(pid));
+  const pasteBtn = document.getElementById("loyPasteBtn"); if(pasteBtn) pasteBtn.onclick = async ()=>{ await markBonusToothpasteGiven(pid); openLoyaltyCard(pid); };
   const addLedger = async (points, type, note, extra)=>{
     await dbPut("loyaltyLedger", Object.assign({ id: uid("loy"), patientId: pid, patientName: p.name, points, type, note, date: nowIso(), by: (typeof fbCurrentUserEmail!=="undefined" && fbCurrentUserEmail)||"" }, extra||{}));
     crmCtxCache = null;
