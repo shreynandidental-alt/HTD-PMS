@@ -26102,6 +26102,17 @@ async function crmLoad(force){
 const CRM_TIERS = ["Silver","Gold","Platinum","Diamond"];
 function crmTierBadge(t){ const c = {Diamond:["#e0f2fe","#075985"], Platinum:["#ede9fe","#5b21b6"], Gold:["#fef3c7","#92400e"], Silver:["#f1f5f9","#334155"]}[t] || ["#f1f5f9","#334155"]; return `<span class="ais-badge" style="background:${c[0]};color:${c[1]};">${t==="Diamond"?"💠":t==="Platinum"?"💎":t==="Gold"?"🥇":"🥈"} ${t}</span>`; }
 
+// WhatsApp template "membership_message": {{1}} patient name, {{2}} points,
+// {{3}} amount the points are worth, {{4}} membership type. The text shown
+// in the composer is only a preview; the API send uses the approved template.
+function membershipWaOpts(p, points, cfg, tier, previewMsg){
+  const pts = Math.round(Number(points)||0);
+  const worth = Math.round(pts * (Number(cfg && cfg.pointValue)||0));
+  return { title: "Membership "+tier, toName: p.name, toNumber: p.whatsappNumber||p.mobile, patientId: p.id, recipientType: "Patient",
+    message: previewMsg || `Hello ${p.name}! You have ${pts.toLocaleString("en-IN")} reward points worth ₹${worth.toLocaleString("en-IN")} — ${tier} member at Healing Touch Dental.`,
+    templateName: "membership_message", templateParams: [p.name||"", pts.toLocaleString("en-IN"), worth.toLocaleString("en-IN"), tier] };
+}
+
 // Upgrade / downgrade a patient's loyalty tier by hand, and tell them on WhatsApp.
 async function openTierChangeSheet(pid, onDone){
   const ctx = await crmLoad(true);
@@ -26115,7 +26126,7 @@ async function openTierChangeSheet(pid, onDone){
       <div style="display:flex;gap:8px;flex-wrap:wrap;">${CRM_TIERS.map(t=>`<button type="button" class="btn ${t===pt.tier?'btn-primary':'btn-outline'} btn-sm" data-newtier="${t}">${crmTierBadge(t)}</button>`).join("")}
         <button type="button" class="btn btn-outline btn-sm" data-newtier="">Auto (by points: ${pt.autoTier})</button></div></div>
     <div id="tierMsgWrap" style="display:none;">
-      <div class="field"><label>WhatsApp message</label><textarea id="tierMsg" rows="5"></textarea></div>
+      <div class="field"><label>WhatsApp message <span style="font-weight:400;color:var(--grey);">(sent via the API as template membership_message — name, points, ₹ worth, tier filled in)</span></label><textarea id="tierMsg" rows="5"></textarea></div>
       <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:10px;"><input type="checkbox" id="tierSendWa" ${(p.whatsappNumber||p.mobile)?'checked':'disabled'}> Send this on WhatsApp${(p.whatsappNumber||p.mobile)?'':' (no number on file)'}</label>
       <button class="btn btn-primary btn-block" id="tierSave">Save</button>
     </div>
@@ -26152,7 +26163,7 @@ async function openTierChangeSheet(pid, onDone){
     const msg = document.getElementById("tierMsg").value.trim();
     const send = document.getElementById("tierSendWa").checked && msg;
     closeSheet();
-    if(send) openWhatsAppComposer({ title: "Membership "+nt, toName: p.name, toNumber: p.whatsappNumber||p.mobile, patientId: p.id, message: msg, recipientType: "Patient" });
+    if(send) openWhatsAppComposer(membershipWaOpts(p, pt.balance, ctx.cfg, nt, msg));
     if(typeof onDone==="function") onDone();
   };
 }
@@ -26281,8 +26292,7 @@ async function openLoyaltyCard(pid){
     showSuccessTick("Points updated", (n>0?'+':'')+n+" points");
     openLoyaltyCard(pid);
   };
-  const wa = document.getElementById("loyWa"); if(wa) wa.onclick = ()=> openWhatsAppComposer({ title:"Loyalty Points", toName:p.name, toNumber:p.whatsappNumber||p.mobile, patientId:p.id,
-    message:`Hello ${p.name}! 🎉 You have ${pt.balance.toLocaleString("en-IN")} Healing Touch Dental reward points (worth ₹${(pt.balance*cfg.pointValue).toLocaleString("en-IN")}) — ${pt.tier} member. Redeem them on your next treatment, and earn ${cfg.referrerBonus} more for every friend or family member you refer. 😊` });
+  const wa = document.getElementById("loyWa"); if(wa) wa.onclick = ()=> openWhatsAppComposer(membershipWaOpts(p, pt.balance, cfg, pt.tier,`Hello ${p.name}! 🎉 You have ${pt.balance.toLocaleString("en-IN")} Healing Touch Dental reward points (worth ₹${(pt.balance*cfg.pointValue).toLocaleString("en-IN")}) — ${pt.tier} member. Redeem them on your next treatment, and earn ${cfg.referrerBonus} more for every friend or family member you refer. 😊`));
   document.getElementById("loyRef").onclick = ()=> openPatientPickerThen("Who referred "+p.name+"?", async (ref)=>{
     if(ref.id===p.id){ showToast("A patient can't refer themselves"); return; }
     const fresh = (await dbGetAll("patients")).find(x=>x.id===p.id) || p;
