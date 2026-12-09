@@ -26114,6 +26114,17 @@ function membershipWaOpts(p, points, cfg, tier, previewMsg){
     templateName: "membership_message", templateParams: [p.name||"", pts.toLocaleString("en-IN"), worth.toLocaleString("en-IN"), tier] };
 }
 
+// "Send points balance" uses template "membership_message_lh":
+// {{1}} patient name, {{2}} membership type, {{3}} points, {{4}} amount value.
+function pointsBalanceWaOpts(p, points, cfg, tier, previewMsg){
+  const o = membershipWaOpts(p, points, cfg, tier, previewMsg);
+  const pts = Math.round(Number(points)||0);
+  const worth = Math.round(pts * (Number(cfg && cfg.pointValue)||0));
+  o.title = "Points balance"; o.templateName = "membership_message_lh";
+  o.templateParams = [p.name||"", tier||"", pts.toLocaleString("en-IN"), worth.toLocaleString("en-IN")];
+  return o;
+}
+
 // Upgrade / downgrade a patient's loyalty tier by hand, and tell them on WhatsApp.
 async function openTierChangeSheet(pid, onDone){
   const ctx = await crmLoad(true);
@@ -26391,7 +26402,7 @@ async function openLoyaltyCard(pid){
     showSuccessTick("Points updated", (n>0?'+':'')+n+" points");
     openLoyaltyCard(pid);
   };
-  const wa = document.getElementById("loyWa"); if(wa) wa.onclick = ()=> openWhatsAppComposer(membershipWaOpts(p, pt.balance, cfg, pt.tier,`Hello ${p.name}! 🎉 You have ${pt.balance.toLocaleString("en-IN")} Healing Touch Dental reward points (worth ₹${(pt.balance*cfg.pointValue).toLocaleString("en-IN")}) — ${pt.tier} member. Redeem them on your next treatment, and earn ${cfg.referrerBonus} more for every friend or family member you refer. 😊`));
+  const wa = document.getElementById("loyWa"); if(wa) wa.onclick = ()=> openWhatsAppComposer(pointsBalanceWaOpts(p, pt.balance, cfg, pt.tier,`Hello ${p.name}! 🎉 You have ${pt.balance.toLocaleString("en-IN")} Healing Touch Dental reward points (worth ₹${(pt.balance*cfg.pointValue).toLocaleString("en-IN")}) — ${pt.tier} member. Redeem them on your next treatment, and earn ${cfg.referrerBonus} more for every friend or family member you refer. 😊`));
   document.getElementById("loyRef").onclick = ()=> openPatientPickerThen("Who referred "+p.name+"?", async (ref)=>{
     if(ref.id===p.id){ showToast("A patient can't refer themselves"); return; }
     const fresh = (await dbGetAll("patients")).find(x=>x.id===p.id) || p;
