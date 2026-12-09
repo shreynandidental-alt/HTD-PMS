@@ -26090,13 +26090,72 @@ async function crmLoad(force){
     const plus = led.filter(l=>l.points>0).reduce((a,l)=>a+l.points,0), minus = led.filter(l=>l.points<0).reduce((a,l)=>a+l.points,0);
     const lifetime = earned + refPts + plus;
     const balance = Math.max(0, lifetime + minus);
-    const tier = lifetime >= cfg.platinum ? "Platinum" : lifetime >= cfg.gold ? "Gold" : "Silver";
-    return {earned, refPts, refs, plus, minus, lifetime, balance, tier};
+    const autoTier = lifetime >= cfg.platinum ? "Platinum" : lifetime >= cfg.gold ? "Gold" : "Silver";
+    // A tier set by hand in Loyalty & CRM (upgrade/downgrade) wins over the points-based one.
+    const manual = pById[pid] && CRM_TIERS.includes(pById[pid].loyaltyTierOverride) ? pById[pid].loyaltyTierOverride : "";
+    const tier = manual || autoTier;
+    return {earned, refPts, refs, plus, minus, lifetime, balance, tier, autoTier, manualTier: manual};
   };
   crmCtxCache = {at: Date.now(), core, cfg, ledger, ledgerBy, pById, paid, paidByMonth, referrerOf, referrals, suggestions, points, converted};
   return crmCtxCache;
 }
-function crmTierBadge(t){ const c = {Platinum:["#ede9fe","#5b21b6"], Gold:["#fef3c7","#92400e"], Silver:["#f1f5f9","#334155"]}[t] || ["#f1f5f9","#334155"]; return `<span class="ais-badge" style="background:${c[0]};color:${c[1]};">${t==="Platinum"?"💎":t==="Gold"?"🥇":"🥈"} ${t}</span>`; }
+const CRM_TIERS = ["Silver","Gold","Platinum","Diamond"];
+function crmTierBadge(t){ const c = {Diamond:["#e0f2fe","#075985"], Platinum:["#ede9fe","#5b21b6"], Gold:["#fef3c7","#92400e"], Silver:["#f1f5f9","#334155"]}[t] || ["#f1f5f9","#334155"]; return `<span class="ais-badge" style="background:${c[0]};color:${c[1]};">${t==="Diamond"?"💠":t==="Platinum"?"💎":t==="Gold"?"🥇":"🥈"} ${t}</span>`; }
+
+// Upgrade / downgrade a patient's loyalty tier by hand, and tell them on WhatsApp.
+async function openTierChangeSheet(pid, onDone){
+  const ctx = await crmLoad(true);
+  const p = ctx.pById[pid]; if(!p) return;
+  const pt = ctx.points(pid);
+  openSheet(`
+    <button class="sheet-close" onclick="closeSheet()">${icon('close',18)}</button>
+    <h2>Change Membership Tier</h2>
+    <p style="margin-bottom:10px;"><b>${escapeHtml(p.name)}</b> · now ${crmTierBadge(pt.tier)} ${pt.manualTier? `<span style="font-size:12px;color:var(--grey);">(set by hand · by points it would be ${pt.autoTier})</span>` : `<span style="font-size:12px;color:var(--grey);">(from ${pt.lifetime.toLocaleString("en-IN")} lifetime points)</span>`}</p>
+    <div class="field"><label>New tier</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">${CRM_TIERS.map(t=>`<button type="button" class="btn ${t===pt.tier?'btn-primary':'btn-outline'} btn-sm" data-newtier="${t}">${crmTierBadge(t)}</button>`).join("")}
+        <button type="button" class="btn btn-outline btn-sm" data-newtier="">Auto (by points: ${pt.autoTier})</button></div></div>
+    <div id="tierMsgWrap" style="display:none;">
+      <div class="field"><label>WhatsApp message</label><textarea id="tierMsg" rows="5"></textarea></div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:10px;"><input type="checkbox" id="tierSendWa" ${(p.whatsappNumber||p.mobile)?'checked':'disabled'}> Send this on WhatsApp${(p.whatsappNumber||p.mobile)?'':' (no number on file)'}</label>
+      <button class="btn btn-primary btn-block" id="tierSave">Save</button>
+    </div>
+  `);
+  const rank = t=> CRM_TIERS.indexOf(t);
+  let chosen = null;
+  const msgFor = (nt)=>{
+    const first = (p.name||"").split(" ")[0] || p.name;
+    const pts = pt.balance.toLocaleString("en-IN");
+    if(rank(nt) > rank(pt.tier)) return `Congratulations ${first}! 🎉 You've been upgraded to *${nt} Membership* at Healing Touch Dental.\n\nAs a ${nt} member you get priority appointments and exclusive ${nt} benefits on your treatments. You also have ${pts} reward points to use.\n\nThank you for trusting us with your smile! 😊\n— Dr. Shrey Nandi, Healing Touch Dental`;
+    return `Hello ${first}, your Healing Touch Dental loyalty membership is now *${nt}*.\n\nYou have ${pts} reward points. Visit us again and refer friends & family to earn points and move back up to a higher tier — we'd love to see you soon! 😊\n— Healing Touch Dental`;
+  };
+  document.querySelectorAll("[data-newtier]").forEach(b=> b.onclick = ()=>{
+    chosen = b.dataset.newtier;
+    document.querySelectorAll("[data-newtier]").forEach(x=> x.classList.toggle("btn-primary", x===b));
+    document.querySelectorAll("[data-newtier]").forEach(x=> x.classList.toggle("btn-outline", x!==b));
+    const nt = chosen || pt.autoTier;
+    document.getElementById("tierMsgWrap").style.display = "block";
+    document.getElementById("tierMsg").value = nt===pt.tier ? "" : msgFor(nt);
+    document.getElementById("tierSendWa").checked = nt!==pt.tier && !!(p.whatsappNumber||p.mobile);
+  });
+  document.getElementById("tierSave").onclick = async ()=>{
+    if(chosen===null) return;
+    const nt = chosen || pt.autoTier;
+    const fresh = (await dbGetAll("patients")).find(x=>x.id===pid) || p;
+    if(chosen) fresh.loyaltyTierOverride = chosen; else delete fresh.loyaltyTierOverride;
+    fresh.loyaltyTierChangedAt = nowIso(); fresh.updatedAt = nowIso();
+    await dbPut("patients", fresh);
+    const dir = rank(nt) > rank(pt.tier) ? "Upgraded" : rank(nt) < rank(pt.tier) ? "Downgraded" : "Set";
+    await dbPut("loyaltyLedger", { id: uid("loy"), patientId: pid, patientName: p.name, points: 0, type: "tier", note: `${dir} to ${nt}${chosen? "" : " (automatic, by points)"}`, date: nowIso(), by: (typeof fbCurrentUserEmail!=="undefined" && fbCurrentUserEmail)||"" });
+    crmCtxCache = null;
+    logActivity(`${dir} ${p.name} to ${nt} loyalty tier`, {patientId: pid});
+    showSuccessTick(dir+" to "+nt, p.name);
+    const msg = document.getElementById("tierMsg").value.trim();
+    const send = document.getElementById("tierSendWa").checked && msg;
+    closeSheet();
+    if(send) openWhatsAppComposer({ title: "Membership "+nt, toName: p.name, toNumber: p.whatsappNumber||p.mobile, patientId: p.id, message: msg, recipientType: "Patient" });
+    if(typeof onDone==="function") onDone();
+  };
+}
 
 async function renderCrm(){
   const main = document.getElementById("main");
@@ -26123,7 +26182,7 @@ CRM_RENDER.Overview = async (body)=>{
   const refTotal = Object.values(ctx.referrals).reduce((a,l)=>a+l.length,0), refConv = Object.values(ctx.referrals).reduce((a,l)=>a+l.filter(x=>x.converted).length,0);
   const campaigns = await dbGetAll("campaigns").catch(()=>[]);
   const sent = campaigns.reduce((a,c)=>a+(c.sentCount||0),0);
-  const tiers = {Silver:0, Gold:0, Platinum:0}; members.forEach(r=> tiers[r.tier]++);
+  const tiers = {Silver:0, Gold:0, Platinum:0, Diamond:0}; rows.filter(r=>r.lifetime>0 || r.manualTier).forEach(r=> tiers[r.tier]++);
   const leaders = Object.entries(ctx.referrals).map(([rid,l])=>({p:ctx.pById[rid], n:l.length, c:l.filter(x=>x.converted).length})).filter(x=>x.p).sort((a,b)=> b.c-a.c || b.n-a.n).slice(0,8);
   body.innerHTML = `
     <div class="ais-kpis">
@@ -26136,7 +26195,7 @@ CRM_RENDER.Overview = async (body)=>{
       <div class="ais-card"><div class="ais-card-title">Top loyalty members</div>${aisBars(rows.sort((a,b)=>b.balance-a.balance).slice(0,8).map(r=>({label:r.p.name, value:r.balance})), {color:"#7c3aed", fmt:v=>v.toLocaleString("en-IN")+" pts"})}</div>
       <div class="ais-card"><div class="ais-card-title">Referral leaderboard</div>${leaders.length? aisBars(leaders.map(l=>({label:l.p.name, value:l.c})), {color:"#db2777", fmt:v=>v+" joined"}) : `<div class="ais-empty">No referrals linked yet — see the Referrals tab.</div>`}</div>
     </div>
-    <div class="ais-card"><div class="ais-card-title">Members by tier</div>${aisBars([{label:"💎 Platinum ("+ctx.cfg.platinum+"+ lifetime pts)", value:tiers.Platinum},{label:"🥇 Gold ("+ctx.cfg.gold+"+)", value:tiers.Gold},{label:"🥈 Silver", value:tiers.Silver}], {color:"#b45309"})}</div>
+    <div class="ais-card"><div class="ais-card-title">Members by tier</div>${aisBars([...(tiers.Diamond? [{label:"💠 Diamond (set by hand)", value:tiers.Diamond}] : []), {label:"💎 Platinum ("+ctx.cfg.platinum+"+ lifetime pts)", value:tiers.Platinum},{label:"🥇 Gold ("+ctx.cfg.gold+"+)", value:tiers.Gold},{label:"🥈 Silver", value:tiers.Silver}], {color:"#b45309"})}</div>
     <p style="font-size:11.5px;color:var(--grey);">Points: ${ctx.cfg.earnPer100} per ₹100 paid since ${new Date(ctx.cfg.startDate+"T00:00:00").toLocaleDateString()} · referrer +${ctx.cfg.referrerBonus} · new patient +${ctx.cfg.refereeBonus} · 1 point = ₹${ctx.cfg.pointValue}. Change these in Settings.</p>`;
 };
 
@@ -26150,11 +26209,12 @@ CRM_RENDER.Loyalty = async (body)=>{
     <div class="search-bar" style="margin-bottom:10px;"><span class="icon-btn" style="background:none;color:var(--grey);">${icon('search',18)}</span><input id="crmLoyQ" placeholder="Search patient by name or mobile…" value="${escapeAttr(crmLoySearch)}"></div>
     <div class="ais-table-wrap" style="max-height:560px;"><table class="ais-table"><thead><tr><th>Patient</th><th>Tier</th><th>Points balance</th><th>Earned</th><th>Referral</th><th>Redeemed</th><th></th></tr></thead><tbody>
     ${rows.map(r=>`<tr><td><b>${escapeHtml(r.p.name)}</b><br><small>${escapeHtml(r.p.mobile||"")}${r.p.marketingOptOut? " · 🚫 no marketing":""}</small></td><td>${crmTierBadge(r.tier)}</td><td><b>${r.balance.toLocaleString("en-IN")}</b></td><td>${r.earned}</td><td>${r.refPts}</td><td>${-r.minus}</td>
-      <td><button class="btn btn-outline btn-sm" data-loyopen="${r.p.id}">Open</button></td></tr>`).join("") || `<tr><td colspan="7" class="ais-empty">No patients found</td></tr>`}
+      <td style="white-space:nowrap;"><button class="btn btn-outline btn-sm" data-loytier="${r.p.id}" title="Upgrade / downgrade tier">⇅ Tier</button> <button class="btn btn-outline btn-sm" data-loyopen="${r.p.id}">Open</button></td></tr>`).join("") || `<tr><td colspan="7" class="ais-empty">No patients found</td></tr>`}
     </tbody></table></div>`;
   const q = document.getElementById("crmLoyQ");
   q.oninput = ()=>{ crmLoySearch = q.value; clearTimeout(q._t); q._t = setTimeout(async ()=>{ await CRM_RENDER.Loyalty(body); const n = document.getElementById("crmLoyQ"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
   body.querySelectorAll("[data-loyopen]").forEach(b=> b.onclick = ()=> openLoyaltyCard(b.dataset.loyopen));
+  body.querySelectorAll("[data-loytier]").forEach(b=> b.onclick = ()=> openTierChangeSheet(b.dataset.loytier, ()=> CRM_RENDER.Loyalty(body)));
 };
 async function openLoyaltyCard(pid){
   const ctx = await crmLoad(true);
@@ -26165,7 +26225,7 @@ async function openLoyaltyCard(pid){
   const months = Object.entries(ctx.paidByMonth[pid]||{}).sort((a,b)=> b[0].localeCompare(a[0])).slice(0,12);
   openSheet(`
     <button class="sheet-close" onclick="closeSheetOrReturn()">${icon('close',18)}</button>
-    <div class="crm-card"><div><div class="crm-card-name">${escapeHtml(p.name)}</div><div>${crmTierBadge(pt.tier)}</div></div>
+    <div class="crm-card"><div><div class="crm-card-name">${escapeHtml(p.name)}</div><div>${crmTierBadge(pt.tier)} <button type="button" id="loyTierBtn" style="margin-left:6px;font-size:11.5px;padding:3px 10px;border-radius:12px;border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.18);color:inherit;cursor:pointer;">⇅ Upgrade / Downgrade</button></div></div>
       <div style="text-align:right;"><div class="crm-card-pts">${pt.balance.toLocaleString("en-IN")}</div><div style="font-size:11px;opacity:.85;">points · worth ₹${(pt.balance*cfg.pointValue).toLocaleString("en-IN")}</div></div></div>
     <div class="ais-kpis" style="margin-top:10px;"><div class="ais-kpi"><b>${pt.earned}</b><span>From payments</span></div><div class="ais-kpi" style="--k:#db2777;"><b>${pt.refPts}</b><span>Referral bonus (${pt.refs} joined)</span></div><div class="ais-kpi" style="--k:#7c3aed;"><b>${pt.plus}</b><span>Bonus added</span></div><div class="ais-kpi" style="--k:#b42318;"><b>${-pt.minus}</b><span>Redeemed / removed</span></div></div>
     <div class="field-row"><div class="field"><label>Redeem points</label><input type="number" id="loyRedeem" min="${cfg.minRedeem}" max="${pt.balance}" step="10" placeholder="Min ${cfg.minRedeem}"></div>
@@ -26183,6 +26243,7 @@ async function openLoyaltyCard(pid){
     ${months.length? `<div class="section-title">Payments counted</div>${aisBars(months.map(([k,v])=>({label:new Date(k+"-01T00:00:00").toLocaleDateString(undefined,{month:"short",year:"numeric"}), value:Math.round(v)})), {fmt:v=>"₹"+v.toLocaleString("en-IN")})}` : ""}
   `);
   aisAnimate(document.getElementById("sheetOverlay")||document);
+  document.getElementById("loyTierBtn").onclick = ()=> openTierChangeSheet(pid, ()=> openLoyaltyCard(pid));
   const addLedger = async (points, type, note, extra)=>{
     await dbPut("loyaltyLedger", Object.assign({ id: uid("loy"), patientId: pid, patientName: p.name, points, type, note, date: nowIso(), by: (typeof fbCurrentUserEmail!=="undefined" && fbCurrentUserEmail)||"" }, extra||{}));
     crmCtxCache = null;
@@ -26302,7 +26363,7 @@ async function crmAudience(f){
     if(bmonth){ if(!p.dob) return false; const d = new Date(p.dob+"T00:00:00"); if(isNaN(d) || d.getMonth()+1!==bmonth) return false; }
     if(f.ageMin || f.ageMax){ const a = patientAgeYears(p); if(a==null) return false; if(f.ageMin && a < Number(f.ageMin)) return false; if(f.ageMax && a > Number(f.ageMax)) return false; }
     if(openInv && !openInv.has(p.id)) return false;
-    if(f.tier){ if(ctx.points(p.id).tier!==f.tier || ctx.points(p.id).lifetime<=0) return false; }
+    if(f.tier){ const tp = ctx.points(p.id); if(tp.tier!==f.tier || (tp.lifetime<=0 && !tp.manualTier)) return false; }
     return true;
   }).map(r=>r.p);
 }
@@ -26338,7 +26399,7 @@ async function openCampaignEditor(id){
     <div class="field"><label>Campaign name</label><input id="cpgName" value="${escapeAttr(c.name)}" placeholder="e.g. Winter cleaning offer — at-risk patients"></div>
     <div class="section-title">Audience</div>
     <div class="field-row"><div class="field"><label>Segment</label><select id="cpgSeg"><option value="">Any</option>${CRM_SEGMENTS.map(s=>`<option ${f.segment===s?'selected':''}>${s}</option>`).join("")}</select></div>
-      <div class="field"><label>Loyalty tier</label><select id="cpgTier"><option value="">Any</option>${["Silver","Gold","Platinum"].map(s=>`<option ${f.tier===s?'selected':''}>${s}</option>`).join("")}</select></div></div>
+      <div class="field"><label>Loyalty tier</label><select id="cpgTier"><option value="">Any</option>${CRM_TIERS.map(s=>`<option ${f.tier===s?'selected':''}>${s}</option>`).join("")}</select></div></div>
     <div class="field-row"><div class="field"><label>Last visit at least (days ago)</label><input type="number" id="cpgMin" value="${escapeAttr(f.minDays||"")}" placeholder="e.g. 180"></div>
       <div class="field"><label>Visited within (days)</label><input type="number" id="cpgMax" value="${escapeAttr(f.maxDays||"")}" placeholder="e.g. 365"></div></div>
     <div class="field-row"><div class="field"><label>Had treatment (contains)</label><input id="cpgTx" value="${escapeAttr(f.treatment||"")}" placeholder="e.g. Scaling, RCT, Aligner"></div>
@@ -36715,7 +36776,7 @@ async function renderPharmacySaleFormSheet(cur, existingSale){
           // Doctor not chosen yet: use the patient's treating doctor.
           const dsel = document.getElementById("psDoctor");
           const tdoc = pharmacySalePatient && pharmacySalePatient.treatingDoctor;
-          if(dsel && !dsel.value && tdoc){
+          if(dsel && (!dsel.value || dsel.dataset.autodefault==="1") && tdoc){
             if([...dsel.options].some(o=>o.value===tdoc)) dsel.value = tdoc;
             else { dsel.value = "__custom__"; const c = document.getElementById("psDoctorCustom"); if(c){ c.value = tdoc; c.style.display = "block"; } }
           }
@@ -38973,10 +39034,17 @@ function wireTime12HourPicker(id){
   sync();
 }
 
+function defaultDoctorName(doctors){
+  const d = (doctors||[]).find(d=> /shrey/i.test(d.name||"") && /nandi/i.test(d.name||"")) || (doctors||[]).find(d=> /shrey/i.test(d.name||""));
+  return d ? d.name : "";
+}
 function doctorSelectHtml(fieldId, currentName, doctors){
+  // No doctor chosen yet: Dr. Shrey Nandi by default.
+  let autoDefault = false;
+  if(!currentName){ const dn = defaultDoctorName(doctors); if(dn){ currentName = dn; autoDefault = true; } }
   const isKnown = doctors.some(d=> d.name===currentName);
   return `
-    <select id="${fieldId}">
+    <select id="${fieldId}"${autoDefault? ' data-autodefault="1"' : ''}>
       <option value="">— Select Doctor —</option>
       ${doctors.map(d=>`<option value="${escapeAttr(d.name)}" ${d.name===currentName?'selected':''}>Dr. ${escapeHtml(d.name)}</option>`).join("")}
       <option value="__custom__" ${(currentName && !isKnown)?'selected':''}>+ Custom / Other</option>
@@ -38989,6 +39057,7 @@ function wireDoctorSelect(fieldId){
   const custom = document.getElementById(fieldId+"Custom");
   if(!sel || !custom) return;
   sel.addEventListener("change", ()=>{
+    delete sel.dataset.autodefault;
     custom.style.display = sel.value==="__custom__" ? "block" : "none";
   });
 }
@@ -40665,7 +40734,13 @@ function openExcelImportSheet(){
 // Returns the clinic ID marked "Set as Default" in Clinic Locations, or
 // falls back to the first clinic if none is explicitly set. Used wherever
 // a new patient or appointment needs a starting clinic assigned automatically.
+function sector45ClinicId(clinics){
+  const c = (clinics||[]).find(c=> !c.archived && /sector\s*-?\s*45\b|\b45\b/i.test((c.name||"")+" "+(c.address||"")));
+  return c ? c.id : "";
+}
 function getDefaultClinicId(clinics){
+  const s45 = sector45ClinicId(clinics);
+  if(s45) return s45;
   const flagged = clinics.find(c=>c.isDefault && !c.archived);
   if(flagged) return flagged.id;
   const firstActive = clinics.find(c=>!c.archived);
@@ -40696,6 +40771,8 @@ async function refreshClinicSelector(){
     return;
   }
   sel.disabled = false;
+  // Nothing picked yet this session: start on Sector 45 (the user can still choose "All Clinics").
+  if(!window.__clinicDefaulted){ window.__clinicDefaulted = true; if(selectedClinicId==="ALL"){ const s45 = sector45ClinicId(clinics); if(s45) selectedClinicId = s45; } }
   sel.innerHTML = `<option value="ALL">All Clinics</option>` +
     clinics.map(c=>`<option value="${c.id}">${escapeHtml(c.name.replace('Healing Touch Dental – ',''))}</option>`).join("") +
     `<option value="MANAGE">Manage Clinics…</option>`;
