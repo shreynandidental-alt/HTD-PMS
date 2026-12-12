@@ -5053,6 +5053,19 @@ async function renderPatientFormSheet(p, clinics, isEdit, dupWarningHtml){
   `);
   if(isEdit) renderFamilyMembersList(p);
   wireDoctorSelect("pfDoctor");
+  if(!isEdit){
+    // While the doctor hasn't been picked by hand, follow the clinic's default doctor.
+    const pfClinicSel = document.getElementById("pfClinic"), pfDocSel = document.getElementById("pfDoctor");
+    const followClinic = ()=>{
+      if(!pfDocSel || (pfDocSel.dataset.autodefault!=="1" && pfDocSel.value)) return;
+      const d = clinicDefaultDoctor(pfClinicSel.value, clinics);
+      pfDocSel.dataset.autodefault = "1";
+      if(d && [...pfDocSel.options].some(o=>o.value===d)) pfDocSel.value = d;
+      else if(!d){ const dn = defaultDoctorName(doctors); if(dn) pfDocSel.value = dn; }
+      else if(d){ pfDocSel.value = "__custom__"; const cu = document.getElementById("pfDoctorCustom"); if(cu){ cu.value = d; cu.style.display = "block"; } }
+    };
+    if(pfClinicSel && pfDocSel){ followClinic(); pfClinicSel.addEventListener("change", followClinic); }
+  }
   document.getElementById("pfMembership").addEventListener("change", (ev)=>{
     document.getElementById("pfMembershipCustomWrap").style.display = ev.target.value==="Custom" ? "block" : "none";
   });
@@ -5194,6 +5207,7 @@ async function savePatientFromForm(p, clinics, isEdit){
     updatedAt: nowIso()
   });
 
+  if(!isEdit) applyClinicDefaultDoctor(updated, clinics);
   if(!isEdit && !updated._dupConfirmed){
     const dups = await findPossibleDuplicates(updated.mobile, updated.altMobile, updated.name, null);
     if(dups.length){
@@ -6989,6 +7003,7 @@ async function openSplitPatientRecordsSheet(patient){
           generalNotes: "Split off from "+patient.name+"'s profile on "+new Date().toLocaleDateString()+" — records that had been merged together were separated out.",
           status:"Active", createdAt: nowIso()
         };
+        applyClinicDefaultDoctor(newPatient, clinics);
         await dbAdd("patients", newPatient);
         destId = newPatient.id; destName = newPatient.name;
       }else{
@@ -18698,8 +18713,57 @@ async function confirmEnterKiosk(){
     openSettingsSheet();
     return;
   }
-  if(!confirm("Starting Kiosk Mode hides all other features until the exit PIN is entered. Hand the device to the patient now?")) return;
-  enterKioskMode();
+  if(currentUserRestrictedClinicId){
+    if(!confirm("Starting Kiosk Mode hides all other features until the exit PIN is entered. Hand the device to the patient now?")) return;
+    kioskClinicId = currentUserRestrictedClinicId; enterKioskMode(); return;
+  }
+  const list = await kioskClinicList();
+  const cur = kioskCurrentClinicId(list);
+  openSheet(`
+    <button class="sheet-close" onclick="closeSheet()">${icon('close',18)}</button>
+    <h2>Start Kiosk Mode</h2>
+    <p style="margin-bottom:10px;">Which clinic are patients registering for? You can switch clinics later from the kiosk's welcome screen.</p>
+    <div style="display:grid;gap:8px;">${list.map(c=>`<button class="btn ${c.id===cur?'btn-primary':'btn-outline'} btn-block" data-kioskstart="${c.id}">${escapeHtml(kioskClinicLabel(c))}</button>`).join("")}</div>
+    <p style="font-size:12px;color:var(--grey);margin-top:10px;">Kiosk Mode hides all other features until the exit PIN is entered.</p>
+  `);
+  document.querySelectorAll("[data-kioskstart]").forEach(b=> b.onclick = ()=>{
+    kioskClinicId = b.dataset.kioskstart;
+    try{ localStorage.setItem("htdKioskClinic", kioskClinicId); }catch(e){}
+    closeSheet(); enterKioskMode();
+  });
+}
+// ---- Kiosk clinic ----
+let kioskClinicId = "";
+function kioskClinicLabel(c){ return String(c && c.name || "").replace('Healing Touch Dental – ','').replace('Healing Touch Dental - ',''); }
+async function kioskClinicList(){
+  // Active clinics, one per name (the clinic list can hold duplicate copies).
+  const all = (await dbGetAll("clinics")).filter(c=>!c.archived);
+  const pref = selectedClinicId!=="ALL" ? selectedClinicId : getDefaultClinicId(all);
+  const seen = {}; const out = [];
+  all.slice().sort((a,b)=> (b.id===pref) - (a.id===pref)).forEach(c=>{ const k = normalizeStr(c.name||"").trim(); if(seen[k]) return; seen[k] = 1; out.push(c); });
+  return out.sort((a,b)=> kioskClinicLabel(a).localeCompare(kioskClinicLabel(b)));
+}
+function kioskCurrentClinicId(list){
+  if(currentUserRestrictedClinicId) return currentUserRestrictedClinicId;
+  let id = kioskClinicId; if(!id){ try{ id = localStorage.getItem("htdKioskClinic")||""; }catch(e){} }
+  if(list && !list.some(c=>c.id===id)){ id = (selectedClinicId!=="ALL" && list.some(c=>c.id===selectedClinicId)) ? selectedClinicId : (list.find(c=>c.id===getDefaultClinicId(list))||list[0]||{}).id || ""; }
+  return id;
+}
+async function openKioskClinicSwitcher(onPick){
+  const list = await kioskClinicList();
+  const cur = kioskCurrentClinicId(list);
+  const wrap = document.createElement("div");
+  wrap.className = "kiosk-pin-overlay"; wrap.id = "kioskClinicOverlay";
+  wrap.innerHTML = `<div class="kiosk-pin-card"><h3 style="margin:0 0 10px;">Choose Clinic</h3>
+    <div style="display:grid;gap:8px;">${list.map(c=>`<button class="btn ${c.id===cur?'btn-primary':'btn-outline'} btn-block" data-kclinic="${c.id}">${escapeHtml(kioskClinicLabel(c))}</button>`).join("")}</div>
+    <button class="btn btn-outline btn-block" style="margin-top:10px;" id="btnKioskClinicCancel">Cancel</button></div>`;
+  document.body.appendChild(wrap);
+  document.getElementById("btnKioskClinicCancel").onclick = ()=> wrap.remove();
+  wrap.querySelectorAll("[data-kclinic]").forEach(b=> b.onclick = ()=>{
+    kioskClinicId = b.dataset.kclinic;
+    try{ localStorage.setItem("htdKioskClinic", kioskClinicId); }catch(e){}
+    wrap.remove(); if(onPick) onPick();
+  });
 }
 
 function enterKioskMode(){
@@ -18818,6 +18882,7 @@ function renderKioskMobileEntry(){
       <div class="kiosk-card">
         <h1 class="brand-serif">Welcome to Healing Touch Dental</h1>
         <div class="sub">Please enter your mobile number to begin.</div>
+        <div id="kmeClinicRow" style="display:flex;justify-content:center;align-items:center;gap:8px;margin:-6px 0 16px;font-size:14px;color:var(--grey);"></div>
         <div class="kiosk-field"><label>Mobile Number *</label><input id="kmeMobile" inputmode="tel" placeholder="10-digit mobile number" autofocus></div>
         <div id="kmeError" style="color:var(--red);font-size:13px;margin:-10px 0 14px;min-height:16px;"></div>
         <button class="kiosk-submit" id="btnKioskMobileContinue">Continue</button>
@@ -18825,6 +18890,14 @@ function renderKioskMobileEntry(){
     </div>
   `;
   wireKioskHeader();
+  (async ()=>{
+    const row = document.getElementById("kmeClinicRow"); if(!row) return;
+    const list = await kioskClinicList();
+    const id = kioskCurrentClinicId(list); kioskClinicId = id;
+    const c = list.find(x=>x.id===id) || (await dbGetAll("clinics")).find(x=>x.id===id);
+    row.innerHTML = `<span>📍 Registering at <b style="color:var(--charcoal-2);">${escapeHtml(c? kioskClinicLabel(c) : "—")}</b></span>${(!currentUserRestrictedClinicId && list.length>1)? `<button type="button" class="btn btn-outline btn-sm" id="btnKioskSwitchClinic">Switch clinic</button>` : ""}`;
+    const sw = document.getElementById("btnKioskSwitchClinic"); if(sw) sw.onclick = ()=> openKioskClinicSwitcher(renderKioskMobileEntry);
+  })();
   const goContinue = async ()=>{
     const mobile = document.getElementById("kmeMobile").value.trim();
     if(!mobile || mobile.replace(/\D/g,"").length<10){
@@ -19093,7 +19166,7 @@ async function submitKioskRegistration(){
   // patients for that clinic; an unrestricted login (reception, admin)
   // uses whatever clinic they have selected in the header, since that's
   // how they indicate which physical location they're at.
-  const kioskClinicId = currentUserRestrictedClinicId || (selectedClinicId!=="ALL" ? selectedClinicId : getDefaultClinicId(clinics));
+  const regClinicId = currentUserRestrictedClinicId || (kioskClinicId && clinics.some(c=>c.id===kioskClinicId) ? kioskClinicId : (selectedClinicId!=="ALL" ? selectedClinicId : getDefaultClinicId(clinics)));
   const newPatient = {
     id: uid("pat"), code: await nextPatientCode(),
     name, mobile, whatsappNumber: mobile, altMobile:"",
@@ -19101,8 +19174,8 @@ async function submitKioskRegistration(){
     dob, gender: kioskGender, address,
     city:"", occupation:"", referredBy:"",
     hearAboutUs: kioskSource,
-    preferredClinicId: kioskClinicId,
-    treatingDoctor:"",
+    preferredClinicId: regClinicId,
+    treatingDoctor: clinicDefaultDoctor(regClinicId, clinics),
     medicalAlerts: kioskMedicalCombinedText(),
     allergies: document.getElementById("kfAllergy").value.trim(),
     photo: kioskPhotoDataUrl,
@@ -24970,6 +25043,28 @@ async function upsertEndoVisitSitting(ref, visit){
   return true;
 }
 
+// Keeps the Treatment Done entry's status in step with the endodontic
+// visits: latest visit Pending -> treatment Pending (Started / In Progress,
+// shown under Pending Treatments); latest visit Completed -> Completed.
+async function syncEndoTreatmentStatus(c, patient){
+  const ref = c && c.treatmentDoneItemRef; if(!ref || !ref.planId || !ref.itemId) return;
+  const visits = (c.visits||[]).slice().sort((a,b)=> new Date(a.date||0)-new Date(b.date||0));
+  const last = visits[visits.length-1]; if(!last) return;
+  const plan = (await dbGetAll("treatmentPlans")).find(p=>p.id===ref.planId); if(!plan) return;
+  const item = (plan.items||[]).find(it=>it.id===ref.itemId); if(!item) return;
+  if(last.status==="Completed"){
+    if(item.status==="Completed") return;
+    item.status = "Completed"; item.completedAt = last.date || nowIso(); delete item.stage;
+    plan.updatedAt = nowIso(); await dbPut("treatmentPlans", plan);
+    await syncToothChartForCompletedTreatment(patient, item.treatment, item.tooth, item.completedAt);
+    logActivity("Root canal treatment completed (tooth "+(c.tooth||"")+") — "+patient.name, {patientId: patient.id});
+  }else{
+    if(item.status==="Started") return;
+    item.status = "Started"; item.stage = "In Progress"; delete item.completedAt;
+    plan.updatedAt = nowIso(); await dbPut("treatmentPlans", plan);
+  }
+}
+
 async function appendObturationToFirstVisitTreatmentDone(ref, visit){
   if(!ref || !ref.planId || !ref.itemId) return false;
   const obLines = endoObturationSummaryLines(visit);
@@ -25196,7 +25291,7 @@ async function openEndoVisitForm(c, patient, body, visitId){
           await dbPut("endoCases", c);
         }
         finishUp();
-      }, autoNotes, newVisit.date);
+      }, autoNotes, newVisit.date, newVisit.status==="Completed" ? "Completed" : "Started");
     }else{
       // Any later visit (2nd, 3rd...) is added to that Treatment Done entry
       // as the next sitting (same as "Add Treatment Notes"), dated with the
@@ -25204,6 +25299,7 @@ async function openEndoVisitForm(c, patient, body, visitId){
       // its sitting instead of adding another.
       if(c.treatmentDoneItemRef){
         await upsertEndoVisitSitting(c.treatmentDoneItemRef, newVisit);
+        await syncEndoTreatmentStatus(c, patient);
       }
       finishUp();
     }
@@ -26260,6 +26356,15 @@ async function openBonusUpgradeSheet(pid, onDone){
     busy = false;
   };
 }
+// Just the WhatsApp (template membership_ugrade, {{1}} = name) — no points or coupon.
+async function sendMembershipUpgradeMessage(pid){
+  const p = (await dbGetAll("patients")).find(x=>x.id===pid); if(!p) return;
+  if(!(p.whatsappNumber||p.mobile)){ showToast("No mobile number for "+p.name); return; }
+  const first = (p.name||"").split(" ")[0] || p.name || "";
+  openWhatsAppComposer({ title: "Membership upgrade message", toName: p.name, toNumber: p.whatsappNumber||p.mobile, patientId: p.id, recipientType: "Patient",
+    message: `Congratulations ${first}! 🎉 As one of our most loyal patients, you've received a *FREE upgrade to Gold Membership* at Healing Touch Dental.\n\nYour Gold benefits:\n✨ 500 bonus reward points\n🪥 A free whitening toothpaste\n😁 ₹20,000 off Invisalign\n⭐ Priority appointments\n\nThank you for trusting us with your smile! 😊\n— Dr. Shrey Nandi, Healing Touch Dental`,
+    templateName: bonusUpgradeTemplateName(), templateParams: [p.name||""] });
+}
 async function markBonusToothpasteGiven(pid){
   const fresh = (await dbGetAll("patients")).find(x=>x.id===pid); if(!fresh || !fresh.bonusUpgrade) return;
   fresh.bonusUpgrade.toothpasteGiven = true; fresh.bonusUpgrade.toothpasteGivenAt = nowIso(); fresh.updatedAt = nowIso();
@@ -26318,16 +26423,19 @@ CRM_RENDER.Loyalty = async (body)=>{
   const rows = ctx.core.patients.filter(p=> !nq || normalizeStr(p.name).includes(nq) || (p.mobile||"").includes(crmLoySearch)).map(p=>({p, ...ctx.points(p.id)})).sort((a,b)=> b.balance-a.balance || b.lifetime-a.lifetime).slice(0,150);
   body.innerHTML = `
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;"><div class="search-bar" style="flex:1;margin:0;"><span class="icon-btn" style="background:none;color:var(--grey);">${icon('search',18)}</span><input id="crmLoyQ" placeholder="Search patient by name or mobile…" value="${escapeAttr(crmLoySearch)}"></div>
+      <button class="btn btn-outline btn-sm" id="crmUpMsg" title="Send the membership_ugrade WhatsApp to a patient">💬 Upgrade Message</button>
       <button class="btn btn-primary btn-sm" id="crmBonusUp" title="Free upgrade to Gold: 500 bonus points, whitening toothpaste, ₹20,000 off Invisalign, priority appointments">🎁 Bonus Upgrade</button></div>
     <div class="ais-table-wrap" style="max-height:560px;"><table class="ais-table"><thead><tr><th>Patient</th><th>Tier</th><th>Points balance</th><th>Earned</th><th>Referral</th><th>Redeemed</th><th></th></tr></thead><tbody>
     ${rows.map(r=>`<tr><td><b>${escapeHtml(r.p.name)}</b><br><small>${escapeHtml(r.p.mobile||"")}${r.p.marketingOptOut? " · 🚫 no marketing":""}</small></td><td>${crmTierBadge(r.tier)} ${bonusUpgradeChip(r.p)}</td><td><b>${r.balance.toLocaleString("en-IN")}</b></td><td>${r.earned}</td><td>${r.refPts}</td><td>${-r.minus}</td>
-      <td style="white-space:nowrap;"><button class="btn btn-outline btn-sm" data-loybonus="${r.p.id}" title="Bonus Upgrade to Gold">🎁</button> <button class="btn btn-outline btn-sm" data-loytier="${r.p.id}" title="Upgrade / downgrade tier">⇅ Tier</button> <button class="btn btn-outline btn-sm" data-loyopen="${r.p.id}">Open</button></td></tr>`).join("") || `<tr><td colspan="7" class="ais-empty">No patients found</td></tr>`}
+      <td style="white-space:nowrap;"><button class="btn btn-outline btn-sm" data-loyupmsg="${r.p.id}" title="Send membership upgrade WhatsApp">💬</button> <button class="btn btn-outline btn-sm" data-loybonus="${r.p.id}" title="Bonus Upgrade to Gold">🎁</button> <button class="btn btn-outline btn-sm" data-loytier="${r.p.id}" title="Upgrade / downgrade tier">⇅ Tier</button> <button class="btn btn-outline btn-sm" data-loyopen="${r.p.id}">Open</button></td></tr>`).join("") || `<tr><td colspan="7" class="ais-empty">No patients found</td></tr>`}
     </tbody></table></div>`;
   const q = document.getElementById("crmLoyQ");
   q.oninput = ()=>{ crmLoySearch = q.value; clearTimeout(q._t); q._t = setTimeout(async ()=>{ await CRM_RENDER.Loyalty(body); const n = document.getElementById("crmLoyQ"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); };
   body.querySelectorAll("[data-loyopen]").forEach(b=> b.onclick = ()=> openLoyaltyCard(b.dataset.loyopen));
   body.querySelectorAll("[data-loytier]").forEach(b=> b.onclick = ()=> openTierChangeSheet(b.dataset.loytier, ()=> CRM_RENDER.Loyalty(body)));
   body.querySelectorAll("[data-loybonus]").forEach(b=> b.onclick = ()=> openBonusUpgradeSheet(b.dataset.loybonus, ()=> CRM_RENDER.Loyalty(body)));
+  body.querySelectorAll("[data-loyupmsg]").forEach(b=> b.onclick = ()=> sendMembershipUpgradeMessage(b.dataset.loyupmsg));
+  document.getElementById("crmUpMsg").onclick = ()=> openPatientPickerThen("Send upgrade message — choose patient", (pat)=> sendMembershipUpgradeMessage(pat.id));
   document.getElementById("crmBonusUp").onclick = ()=> openPatientPickerThen("Bonus Upgrade — choose patient", (pat)=> openBonusUpgradeSheet(pat.id, ()=> CRM_RENDER.Loyalty(body)));
 };
 async function openLoyaltyCard(pid){
@@ -26353,7 +26461,7 @@ async function openLoyaltyCard(pid){
     <div class="field-row"><div class="field"><label>Add / remove points</label><input type="number" id="loyAdj" placeholder="e.g. 200 or -100"></div><div class="field"><label>Reason</label><input id="loyAdjNote" placeholder="e.g. Google review bonus"></div></div>
     <button class="btn btn-outline btn-block" id="loyAdjBtn">Save adjustment</button>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-      ${p.mobile? `<button class="btn btn-outline btn-sm" id="loyWa">${icon('message',14)} Send points balance</button>` : ""}
+      ${p.mobile? `<button class="btn btn-outline btn-sm" id="loyWa">${icon('message',14)} Send points balance</button> <button class="btn btn-outline btn-sm" id="loyUpMsg">${icon('message',14)} Send upgrade message</button>` : ""}
       <button class="btn btn-outline btn-sm" id="loyRef">${icon('user',14)} Link who referred ${escapeHtml(p.name.split(" ")[0])}</button>
       <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;"><input type="checkbox" id="loyOptOut" ${p.marketingOptOut?'checked':''}> No marketing messages</label>
     </div>
@@ -26402,6 +26510,7 @@ async function openLoyaltyCard(pid){
     showSuccessTick("Points updated", (n>0?'+':'')+n+" points");
     openLoyaltyCard(pid);
   };
+  const upm = document.getElementById("loyUpMsg"); if(upm) upm.onclick = ()=> sendMembershipUpgradeMessage(pid);
   const wa = document.getElementById("loyWa"); if(wa) wa.onclick = ()=> openWhatsAppComposer(pointsBalanceWaOpts(p, pt.balance, cfg, pt.tier,`Hello ${p.name}! 🎉 You have ${pt.balance.toLocaleString("en-IN")} Healing Touch Dental reward points (worth ₹${(pt.balance*cfg.pointValue).toLocaleString("en-IN")}) — ${pt.tier} member. Redeem them on your next treatment, and earn ${cfg.referrerBonus} more for every friend or family member you refer. 😊`));
   document.getElementById("loyRef").onclick = ()=> openPatientPickerThen("Who referred "+p.name+"?", async (ref)=>{
     if(ref.id===p.id){ showToast("A patient can't refer themselves"); return; }
@@ -29889,7 +29998,7 @@ async function syncToothChartForCompletedTreatment(patient, treatmentLabel, toot
   }catch(err){ console.error("syncToothChartForCompletedTreatment failed:", err); }
 }
 
-async function saveTreatmentDoneRecord(patient, treatmentLabel, amount, tooth, diagnosis, notes, dateIso){
+async function saveTreatmentDoneRecord(patient, treatmentLabel, amount, tooth, diagnosis, notes, dateIso, status){
   const clinics = (await dbGetAll("clinics")).filter(c=>!c.archived);
   const item = {
     id: uid("planitem"),
@@ -29902,10 +30011,11 @@ async function saveTreatmentDoneRecord(patient, treatmentLabel, amount, tooth, d
     discount: 0,
     discountType: "flat",
     priority: "Normal",
-    status: "Completed",
+    status: status==="Started" ? "Started" : "Completed",
     performedBy: patient.treatingDoctor || "",
     notes: notes || ""
   };
+  if(item.status==="Started") item.stage = "In Progress"; else item.completedAt = item.treatmentDate;
   const plan = {
     id: uid("plan"), patientId: patient.id,
     clinicId: clinicIdForNewRecord(patient, clinics),
@@ -29914,7 +30024,7 @@ async function saveTreatmentDoneRecord(patient, treatmentLabel, amount, tooth, d
     items: [item]
   };
   await dbPut("treatmentPlans", plan);
-  await syncToothChartForCompletedTreatment(patient, treatmentLabel, tooth, item.treatmentDate);
+  if(item.status==="Completed") await syncToothChartForCompletedTreatment(patient, treatmentLabel, tooth, item.treatmentDate);
   logActivity("Added a treatment for "+patient.name, {patientId: patient.id});
   return {item, plan};
 }
@@ -29923,7 +30033,7 @@ async function saveTreatmentDoneRecord(patient, treatmentLabel, amount, tooth, d
 // Surgery, Prosthodontics, etc.) — entering an amount logs it straight into
 // Treatment Done in the same step; Skip leaves it alone, exactly as if this
 // prompt hadn't appeared at all.
-async function promptForTreatmentCharge(patient, treatmentLabel, tooth, onDone, notes, dateIso){
+async function promptForTreatmentCharge(patient, treatmentLabel, tooth, onDone, notes, dateIso, status){
   const cur = await finCurrency();
   openSheet(`
     <button class="sheet-close" onclick="closeSheetOrReturn()">${icon('close',18)}</button>
@@ -29937,7 +30047,7 @@ async function promptForTreatmentCharge(patient, treatmentLabel, tooth, onDone, 
   document.getElementById("btnPtcAdd").onclick = async ()=>{
     const amount = parseFloat(document.getElementById("ptcAmount").value);
     if(!amount || amount<=0){ showToast("Enter an amount, or tap Skip"); return; }
-    const saved = await saveTreatmentDoneRecord(patient, treatmentLabel, amount, tooth, "", notes, dateIso);
+    const saved = await saveTreatmentDoneRecord(patient, treatmentLabel, amount, tooth, "", notes, dateIso, status);
     showToast("Added to Treatment Done — "+finMoney(amount,cur));
     closeSheet();
     if(onDone) onDone(saved);
@@ -37753,6 +37863,7 @@ async function removePlaceholderClinics(btn){
 
 async function openClinicForm(id){
   const clinics = await dbGetAll("clinics");
+  const clinicDoctors = (await dbGetAll("users")).filter(u=>u.name).sort((a,b)=> (a.name||"").localeCompare(b.name||""));
   const c = id ? clinics.find(x=>x.id===id) : {id:uid("clinic"), name:"", address:"", phone:"", email:"", website:"", logo:"", printFooter:"", googleReviewLink:"", reviewMessageTemplate:"", archived:false, isAdminHub:false, createdAt: nowIso()};
   let logoDataUrl = c.logo || "";
   openSheet(`
@@ -37765,6 +37876,9 @@ async function openClinicForm(id){
       <div class="field"><label>Email</label><input id="fClinicEmail" value="${escapeAttr(c.email)}"></div>
     </div>
     <div class="field"><label>Website</label><input id="fClinicWebsite" value="${escapeAttr(c.website)}" placeholder="www.example.com"></div>
+    <div class="field"><label>Default Doctor</label>
+      <select id="fClinicDefaultDoctor"><option value="">— None —</option>${clinicDoctors.map(d=>`<option value="${escapeAttr(d.name)}" ${c.defaultDoctor===d.name?'selected':''}>Dr. ${escapeHtml(d.name)}</option>`).join("")}${c.defaultDoctor && !clinicDoctors.some(d=>d.name===c.defaultDoctor)? `<option value="${escapeAttr(c.defaultDoctor)}" selected>Dr. ${escapeHtml(c.defaultDoctor)}</option>` : ""}</select></div>
+    <p style="margin-top:-8px;">Patients registered to this clinic without a treating doctor are given this doctor automatically.</p>
     <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;margin:4px 2px 14px;cursor:pointer;">
       <input type="checkbox" id="fClinicIsDefault" ${c.isDefault?"checked":""} style="width:16px;height:16px;flex-shrink:0;"> Set as Default Clinic
     </label>
@@ -37837,6 +37951,7 @@ async function openClinicForm(id){
     c.phone = document.getElementById("fClinicPhone").value.trim();
     c.email = document.getElementById("fClinicEmail").value.trim();
     c.website = document.getElementById("fClinicWebsite").value.trim();
+    c.defaultDoctor = document.getElementById("fClinicDefaultDoctor").value;
     c.isDefault = document.getElementById("fClinicIsDefault").checked;
     if(c.isDefault){
       for(const other of clinics){
@@ -40462,6 +40577,7 @@ async function importPatientDataWorkbook(workbook, onProgress){
       allergies:"", currentMedications:"", generalNotes:"", status:"Active", createdAt: nowIso(),
       importExternalId: externalId || ""
     }, extra||{});
+    if(!p.treatingDoctor){ window.__cdClinicsImp = window.__cdClinicsImp || await dbGetAll("clinics"); applyClinicDefaultDoctor(p, window.__cdClinicsImp); }
     await dbAdd("patients", p);
     if(mobile && !byMobile[mobile]) byMobile[mobile] = p;
     if(externalId) byExternalId[externalId] = p;
@@ -40838,6 +40954,7 @@ function openExcelImportSheet(){
         preferredClinicId: importClinicId,
         status: "Active", createdAt: nowIso()
       };
+      applyClinicDefaultDoctor(patient, clinicsForImport);
       await dbAdd("patients", patient);
       imported++;
     }
@@ -40854,6 +40971,16 @@ function openExcelImportSheet(){
 // Returns the clinic ID marked "Set as Default" in Clinic Locations, or
 // falls back to the first clinic if none is explicitly set. Used wherever
 // a new patient or appointment needs a starting clinic assigned automatically.
+// Default doctor set on a clinic (Manage Clinics > Edit). New patients
+// registered to that clinic without a doctor get this doctor.
+function clinicDefaultDoctor(clinicId, clinics){
+  const c = (clinics||[]).find(x=>x.id===clinicId);
+  return (c && c.defaultDoctor) || "";
+}
+function applyClinicDefaultDoctor(patient, clinics){
+  if(patient && !patient.treatingDoctor){ const d = clinicDefaultDoctor(patient.preferredClinicId, clinics); if(d) patient.treatingDoctor = d; }
+  return patient;
+}
 function sector45ClinicId(clinics){
   const c = (clinics||[]).find(c=> !c.archived && /sector\s*-?\s*45\b|\b45\b/i.test((c.name||"")+" "+(c.address||"")));
   return c ? c.id : "";
