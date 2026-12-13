@@ -2,6 +2,35 @@
 <html lang="en">
 <head>
 <script>
+/* Older iPads / iPhones (iOS 12–13 Safari, e.g. iPad mini 2): the PMS code
+   avoids "?." and "??" (they stop the whole app loading there) and uses these
+   two helpers instead; the polyfills add the few newer functions the PMS and
+   Firebase call. Keep new code free of "?." / "??" too. */
+function __oc(v, f){ return (v === null || v === undefined) ? undefined : f(v); }
+function __nz(v, d){ return (v === null || v === undefined) ? d : v; }
+(function(){
+  var m = /(?:iPhone|iPad|iPod).* OS (\d+)_/.exec(navigator.userAgent || "");
+  window.__legacyIOS = !!(m && +m[1] < 14);
+  if(typeof window.globalThis === "undefined") window.globalThis = window;
+  if(!Promise.allSettled) Promise.allSettled = function(ps){
+    return Promise.all(Array.from(ps, function(p){ return Promise.resolve(p).then(function(v){ return {status:"fulfilled", value:v}; }, function(r){ return {status:"rejected", reason:r}; }); }));
+  };
+  if(!window.structuredClone) window.structuredClone = function cl(o){
+    if(o === null || typeof o !== "object") return o;
+    if(o instanceof Date) return new Date(o.getTime());
+    if(Array.isArray(o)) return o.map(cl);
+    var r = {}; for(var k in o){ if(Object.prototype.hasOwnProperty.call(o, k) && typeof o[k] !== "function") r[k] = cl(o[k]); } return r;
+  };
+  if(!String.prototype.replaceAll) String.prototype.replaceAll = function(a, b){
+    if(a instanceof RegExp) return this.replace(a, b);
+    return this.split(String(a)).join(typeof b === "function" ? b(a) : b);
+  };
+  if(!Array.prototype.at) Array.prototype.at = function(i){ i = Math.trunc(i) || 0; if(i < 0) i += this.length; return this[i]; };
+  if(!Object.fromEntries) Object.fromEntries = function(it){ var o = {}; Array.from(it).forEach(function(e){ o[e[0]] = e[1]; }); return o; };
+  if(!Array.prototype.flat) Array.prototype.flat = function(d){ d = d === undefined ? 1 : d; return d > 0 ? this.reduce(function(a, x){ return a.concat(Array.isArray(x) ? x.flat(d - 1) : x); }, []) : this.slice(); };
+  if(!Array.prototype.flatMap) Array.prototype.flatMap = function(fn, t){ return this.map(fn, t).flat(1); };
+  if(typeof AbortSignal !== "undefined" && !AbortSignal.timeout) AbortSignal.timeout = function(ms){ var c = new AbortController(); setTimeout(function(){ c.abort(); }, ms); return c.signal; };
+})();
 /* Show every date day-first (dd/mm/yyyy), whatever language the computer
    is set to. Dates are still saved exactly as before; only how they are
    shown changes. Code that asks for a specific locale is left alone. */
@@ -399,7 +428,7 @@
 
   /* ---------- Modal / sheet ---------- */
   .overlay{
-    position:fixed;inset:0;background:rgba(20,23,26,0.55);z-index:100;
+    position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(20,23,26,0.55);z-index:100;
     display:flex;align-items:flex-end;justify-content:center;
   }
   @media (min-width:640px){ .overlay{align-items:center;} }
@@ -581,7 +610,7 @@
   .img-dot.x{right:0;background:#0891b2;} .img-dot.t{left:0;background:#f59e0b;}
   .img-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--grey);margin-top:6px;}
   .img-legend .img-dot{position:static;display:inline-block;vertical-align:middle;border:none;}
-  .xv-overlay{position:fixed;inset:0;z-index:760;background:#0b0b0c;display:flex;flex-direction:column;color:#eee;}
+  .xv-overlay{position:fixed;top:0;right:0;bottom:0;left:0;z-index:760;background:#0b0b0c;display:flex;flex-direction:column;color:#eee;}
   .xv-top{display:flex;align-items:center;gap:12px;padding:8px 12px;background:#18181b;flex-wrap:wrap;}
   .xv-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto;font-size:12px;}
   .xv-tools label{display:flex;align-items:center;gap:4px;}
@@ -624,7 +653,7 @@
   .ais-doc{border:1px solid rgba(20,23,26,.08);border-radius:12px;padding:16px;font-size:13px;line-height:1.55;max-height:520px;overflow:auto;background:#fff;color:#14171A;}
   .ais-risk{display:flex;align-items:center;gap:14px;margin-bottom:10px;}
   .ais-gauge{width:76px;height:76px;border-radius:50%;background:conic-gradient(var(--c) calc(var(--v) * 3.6deg), var(--off-white) 0);display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;flex-shrink:0;}
-  .ais-gauge::before{content:"";position:absolute;inset:8px;border-radius:50%;background:var(--white);}
+  .ais-gauge::before{content:"";position:absolute;top:8px;right:8px;bottom:8px;left:8px;border-radius:50%;background:var(--white);}
   .ais-gauge b,.ais-gauge span{position:relative;}
   .ais-gauge b{font-size:20px;line-height:1;}
   .ais-gauge span{font-size:10px;color:var(--grey);}
@@ -634,7 +663,7 @@
   .ais-seg-ring-card{display:flex;align-items:center;justify-content:center;}
   .ais-seg-ring{width:190px;height:190px;border-radius:50%;display:flex;align-items:center;justify-content:center;position:relative;animation:aisSpin 1s cubic-bezier(.16,1,.3,1);}
   @keyframes aisSpin{from{transform:rotate(-90deg) scale(.6);opacity:0;}to{transform:none;opacity:1;}}
-  .ais-seg-ring::before{content:"";position:absolute;inset:26px;border-radius:50%;background:var(--white);}
+  .ais-seg-ring::before{content:"";position:absolute;top:26px;right:26px;bottom:26px;left:26px;border-radius:50%;background:var(--white);}
   .ais-seg-ring > div{position:relative;text-align:center;}
   .ais-seg-ring b{display:block;font-size:26px;}
   .ais-seg-ring span{font-size:11px;color:var(--grey);}
@@ -712,7 +741,7 @@
   @media (prefers-reduced-motion: reduce){ .hb-panel.hb-in, .hb-badge.pop{animation:none;} .hb-bar-fill{transition:none;} }
 
   /* ---------- Success tick (showSuccessTick) */
-  #htdSuccessTick{ position:fixed; inset:0; z-index:100000; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+  #htdSuccessTick{ position:fixed; top:0;right:0;bottom:0;left:0; z-index:100000; display:flex; align-items:center; justify-content:center; pointer-events:none; }
   #htdSuccessTick .st-card{ background:var(--white,#fff); border-radius:22px; padding:22px 26px 18px; min-width:190px; max-width:80vw; text-align:center;
     box-shadow:0 18px 50px rgba(0,0,0,.28); animation:htdStPop .42s cubic-bezier(.34,1.56,.64,1) both; }
   #htdSuccessTick.st-out .st-card{ animation:htdStOut .35s ease both; }
@@ -759,7 +788,7 @@
     -webkit-tap-highlight-color:transparent;
   }
   .profile-shortcuts .qbtn::before{ /* sheen */
-    content:""; position:absolute; inset:0; z-index:-1;
+    content:""; position:absolute; top:0;right:0;bottom:0;left:0; z-index:-1;
     background:linear-gradient(115deg, transparent 30%, rgba(255,255,255,0.65) 50%, transparent 70%);
     transform:translateX(-120%); transition:transform 0.7s ease;
   }
@@ -858,7 +887,7 @@
     box-shadow:0 1px 2px rgba(20,23,26,0.05),0 6px 16px -6px color-mix(in srgb,var(--green) 30%,transparent);
     transition:transform 0.25s cubic-bezier(0.34,1.56,0.64,1),box-shadow 0.25s ease,background 0.2s ease,border-color 0.2s ease;
     animation:htdShortcutPop 0.5s cubic-bezier(0.34,1.56,0.64,1) both;-webkit-tap-highlight-color:transparent;}
-  .cv-tile::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,0.65) 50%,transparent 70%);transform:translateX(-120%);transition:transform 0.7s ease;}
+  .cv-tile::before{content:"";position:absolute;top:0;right:0;bottom:0;left:0;z-index:-1;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,0.65) 50%,transparent 70%);transform:translateX(-120%);transition:transform 0.7s ease;}
   .cv-tile::after{content:"";position:absolute;left:50%;top:38%;width:12px;height:12px;border-radius:50%;background:var(--green-light);opacity:0;transform:translate(-50%,-50%);z-index:-1;pointer-events:none;}
   .cv-tile.rippling::after{animation:htdShortcutRipple 0.55s ease-out;}
   .cv-tile:active{transform:scale(0.93);}
@@ -898,7 +927,7 @@
   .hh-ring{position:relative;width:76px;height:76px;flex-shrink:0;z-index:1;}
   .hh-ring-bar{animation:hhRing 1.1s cubic-bezier(.16,1,.3,1) .2s forwards;}
   @keyframes hhRing{to{stroke-dashoffset:var(--to);}}
-  .hh-ring-txt{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;}
+  .hh-ring-txt{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;flex-direction:column;align-items:center;justify-content:center;}
   .hh-ring-txt b{font-size:15px;color:var(--charcoal);} .hh-ring-txt span{font-size:10px;color:var(--grey);text-transform:uppercase;letter-spacing:.4px;}
   .compact-rows .appt-row{align-items:center;padding:10px 10px 10px 14px;cursor:pointer;animation:htdCardIn .35s cubic-bezier(.16,1,.3,1) both;transition:background .15s ease;}
   .compact-rows .appt-row.row-open{align-items:flex-start;background:color-mix(in srgb,var(--green-mist) 45%,transparent);}
@@ -1367,7 +1396,7 @@
 
   /* ---------- Kiosk Mode ---------- */
   #kioskOverlay{
-    position:fixed;inset:0;background:var(--off-white);z-index:500;
+    position:fixed;top:0;right:0;bottom:0;left:0;background:var(--off-white);z-index:500;
     display:none;flex-direction:column;overflow-y:auto;
   }
   #kioskOverlay.active{display:flex;}
@@ -1443,7 +1472,7 @@
   .kiosk-success h1{font-size:24px;margin-bottom:8px;}
   .kiosk-success p{color:var(--grey);font-size:14.5px;margin-bottom:28px;}
   .kiosk-pin-overlay{
-    position:fixed;inset:0;background:rgba(20,23,26,0.7);z-index:600;
+    position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(20,23,26,0.7);z-index:600;
     display:flex;align-items:center;justify-content:center;
   }
   .kiosk-pin-card{background:var(--white);border-radius:16px;padding:26px;width:90%;max-width:320px;text-align:center;}
@@ -1688,7 +1717,7 @@
   nav.bottomnav .nav-item .ico{ transition:transform 0.25s cubic-bezier(0.34,1.56,0.64,1); position:relative; z-index:1; }
   nav.bottomnav .nav-item.active .ico{ transform:scale(1.22) translateY(-1px); }
   nav.bottomnav .nav-item.active .ico::before{
-    content:""; position:absolute; inset:-7px; border-radius:10px;
+    content:""; position:absolute; top:-7px;right:-7px;bottom:-7px;left:-7px; border-radius:10px;
     background:var(--green-mist); z-index:-1;
   }
   nav.bottomnav .nav-item:active .ico{ transform:scale(0.82); }
@@ -1783,7 +1812,7 @@
     createUserWithEmailAndPassword, sendPasswordResetEmail
   } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
   import {
-    getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+    getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, persistentSingleTabManager,
     collection, doc, getDoc, getDocs, setDoc, deleteDoc, writeBatch,
     enableIndexedDbPersistence, query, where, orderBy, onSnapshot,
     getDocsFromCache, getCountFromServer, serverTimestamp, Timestamp, CACHE_SIZE_UNLIMITED, limit
@@ -1807,7 +1836,8 @@
   try{
     // Unlimited size so this computer's copy of the records is never trimmed
     // (a trimmed copy would have to be downloaded again).
-    fbDb = initializeFirestore(fbApp, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager(), cacheSizeBytes: CACHE_SIZE_UNLIMITED }) });
+    // Old iPads (iOS 12/13) don't cope with the multi-tab cache; they get a one-tab cache.
+    fbDb = initializeFirestore(fbApp, { localCache: persistentLocalCache({ tabManager: window.__legacyIOS ? persistentSingleTabManager() : persistentMultipleTabManager(), cacheSizeBytes: CACHE_SIZE_UNLIMITED }) });
   }catch(e){
     console.warn("Shared offline cache unavailable, using the default:", e);
     fbDb = getFirestore(fbApp);
@@ -2176,7 +2206,7 @@
 </head>
 <body>
 
-<div class="overlay" id="loginOverlay" style="position:fixed;inset:0;z-index:999;background:var(--off-white);display:flex;align-items:center;justify-content:center;">
+<div class="overlay" id="loginOverlay" style="position:fixed;top:0;right:0;bottom:0;left:0;z-index:999;background:var(--off-white);display:flex;align-items:center;justify-content:center;">
   <div style="width:100%;max-width:340px;padding:24px;">
     <h2 style="text-align:center;margin-bottom:18px;">Healing Touch Dental</h2>
     <div id="loginError" style="color:var(--red);font-size:12.5px;margin-bottom:10px;display:none;"></div>
@@ -3988,15 +4018,15 @@ function wireApptRowActions(root){
         const appts = await dbGetAll("appointments");
         const apt = appts.find(x=>x.id===id);
         const patients = await dbGetAll("patients");
-        const patient = patients.find(p=>p.id===apt?.patientId);
+        const patient = patients.find(p=>p.id===__oc(apt, __o=>__o.patientId));
         if(act==="__call"){
-          callNumber(patient?.mobile, apt?.patientName);
+          callNumber(__oc(patient, __o=>__o.mobile), __oc(apt, __o=>__o.patientName));
         }else{
           openWhatsAppComposer({
-            toName: apt?.patientName, toNumber: patient?.whatsappNumber||patient?.mobile,
+            toName: __oc(apt, __o=>__o.patientName), toNumber: __oc(patient, __o=>__o.whatsappNumber)||__oc(patient, __o=>__o.mobile),
             title:"WhatsApp Patient",
-            message: `Hi ${apt?.patientName||""}, this is a reminder about your appointment on ${apt? fromDateKey(apt.date).toLocaleDateString(undefined,{day:'numeric',month:'short'}):''} at ${formatTime(apt?.startTime)}. See you then!`,
-            patientId: apt?.patientId
+            message: `Hi ${__oc(apt, __o=>__o.patientName)||""}, this is a reminder about your appointment on ${apt? fromDateKey(apt.date).toLocaleDateString(undefined,{day:'numeric',month:'short'}):''} at ${formatTime(__oc(apt, __o=>__o.startTime))}. See you then!`,
+            patientId: __oc(apt, __o=>__o.patientId)
           });
         }
         return;
@@ -4056,7 +4086,7 @@ async function showApptHoverCard(apptId, anchorEl, opts){
   card.dataset.forId = apptId;
   card.innerHTML = `
     <div class="ahc-name" id="ahcNameLink" style="${a.patientId?'cursor:pointer;':''}">${escapeHtml(a.patientName||"Unknown")}</div>
-    <div class="ahc-item"><div class="ahc-k">Mobile</div><div class="ahc-v">${escapeHtml(p?.mobile||"—")}</div></div>
+    <div class="ahc-item"><div class="ahc-k">Mobile</div><div class="ahc-v">${escapeHtml(__oc(p, __o=>__o.mobile)||"—")}</div></div>
     <div class="ahc-item"><div class="ahc-k">Clinic</div><div class="ahc-v">${escapeHtml(c? c.name.replace('Healing Touch Dental – ',''):"—")}</div></div>
     <div class="ahc-item"><div class="ahc-k">Doctor</div><div class="ahc-v">${a.doctor? "Dr. "+escapeHtml(a.doctor):"—"}</div></div>
     <div class="ahc-item"><div class="ahc-k">Date &amp; Time</div><div class="ahc-v">${a.date? fromDateKey(a.date).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):""} · ${formatTime(a.startTime)}</div></div>
@@ -9448,7 +9478,7 @@ async function openRechargeSheet(){
   const devices = (await dbGetAll("rechargeableDevices"))
     .filter(d=> (d.clinicId||"")===rechargeClinicId)
     .map(d=> Object.assign({}, d, {_days: d.nextDueDate? maintDaysUntil(d.nextDueDate) : null}))
-    .sort((a,b)=> (a.sort??999)-(b.sort??999) || (a.name||"").localeCompare(b.name||""));
+    .sort((a,b)=> (__nz(a.sort, 999))-(__nz(b.sort, 999)) || (a.name||"").localeCompare(b.name||""));
   const showClinicPicker = !currentUserRestrictedClinicId && clinics.length>1;
   openSheet(`
     <button class="sheet-close" onclick="closeSheet()">${icon('close',18)}</button>
@@ -10545,7 +10575,7 @@ async function checkChecklistNotifications(){
 
 function showChecklistTaskPopup(t){
   const wrap = document.createElement("div");
-  wrap.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:900;display:flex;align-items:center;justify-content:center;padding:20px;";
+  wrap.style.cssText = "position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,0.55);z-index:900;display:flex;align-items:center;justify-content:center;padding:20px;";
   wrap.innerHTML = `
     <div style="background:#fff;border-radius:14px;padding:20px;max-width:360px;width:100%;">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
@@ -12033,7 +12063,7 @@ async function checkForNewOnlineBookings(){
 function showNewBookingPopup(bookings){
   const wrap = document.createElement("div");
   wrap.id = "newBookingPopupWrap";
-  wrap.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:900;display:flex;align-items:center;justify-content:center;padding:20px;";
+  wrap.style.cssText = "position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,0.55);z-index:900;display:flex;align-items:center;justify-content:center;padding:20px;";
   wrap.innerHTML = `
     <div style="background:#fff;border-radius:14px;padding:20px;max-width:400px;width:100%;max-height:82vh;overflow-y:auto;">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
@@ -12330,7 +12360,7 @@ function generateRequestApptButtonEmbedCode(){
 '<!-- Healing Touch Dental — Request Appointment button. Paste this wherever',
 '     on your site you want the button to appear. -->',
 '<button id="htdRaBtn" style="background:#1F6F54;color:#fff;border:none;padding:12px 22px;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;font-family:inherit;">Request Appointment</button>',
-'<div id="htdRaOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;align-items:center;justify-content:center;padding:16px;">',
+'<div id="htdRaOverlay" style="display:none;position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,0.55);z-index:99999;align-items:center;justify-content:center;padding:16px;">',
 '  <div style="background:#fff;border-radius:14px;padding:22px;max-width:400px;width:100%;max-height:90vh;overflow-y:auto;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,sans-serif;">',
 '    <h2 style="margin:0 0 4px;font-size:19px;color:#1a1a1a;">Request an Appointment</h2>',
 '    <p style="margin:0 0 16px;color:#777;font-size:13px;">We\'ll call or message you to confirm a time.</p>',
@@ -12484,7 +12514,7 @@ function generateBubblesRequestPopupCode(){
   return [
 '<!-- Bubbles Dental \u2014 Request Appointment button (opens a pop-up form). -->',
 '<button id="bdRaBtn" style="background:linear-gradient(135deg,#F7A8C4,#7EC4F2);color:#fff;border:none;padding:13px 26px;border-radius:26px;font-size:15.5px;font-weight:800;cursor:pointer;font-family:inherit;box-shadow:0 6px 16px -6px rgba(126,196,242,.8);">Request Appointment</button>',
-'<div id="bdRaOverlay" style="display:none;position:fixed;inset:0;background:rgba(43,45,66,0.55);z-index:99999;align-items:center;justify-content:center;padding:14px;">',
+'<div id="bdRaOverlay" style="display:none;position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(43,45,66,0.55);z-index:99999;align-items:center;justify-content:center;padding:14px;">',
 bubblesFormCardHtml('      <button id="bdRaCancel" style="width:100%;background:none;color:#8A97AD;border:none;padding:10px;font-size:14px;cursor:pointer;margin-top:4px;">Cancel</button>'),
 '</div>',
 '<script type="module">',
@@ -12677,7 +12707,7 @@ async function openOnlineAppointmentsListSheet(){
 function onlineApptCardHtml(b){
   return `
     <div class="swipe-wrap" data-oacard="${b.id}" style="position:relative;overflow:hidden;border-radius:10px;margin-bottom:10px;">
-      <div class="swipe-delete-bg" style="position:absolute;inset:0;background:var(--red);color:#fff;display:flex;align-items:center;justify-content:flex-end;padding-right:20px;font-weight:700;font-size:13px;">${icon('trash',16)}&nbsp;Delete</div>
+      <div class="swipe-delete-bg" style="position:absolute;top:0;right:0;bottom:0;left:0;background:var(--red);color:#fff;display:flex;align-items:center;justify-content:flex-end;padding-right:20px;font-weight:700;font-size:13px;">${icon('trash',16)}&nbsp;Delete</div>
       <div class="note-card swipe-content" style="position:relative;margin-bottom:0;background:#fff;touch-action:pan-y;">
         <div class="note-head"><b>${escapeHtml(b.name||"Unknown")}${b.age? " · Age "+escapeHtml(String(b.age)):""}${b.source==="Bubbles Dental"? ` <span class="status-pill" style="background:#FDE7F0;color:#D6457E;margin-left:4px;">Bubbles Dental</span>`:""}</b>${b.processed? `<span class="status-pill">Reviewed</span>`:`<span class="status-pill" style="background:var(--amber-bg);color:var(--amber);">New</span>`}</div>
         <div class="note-meta">${escapeHtml(b.phone||"No phone")}${b.email?" · "+escapeHtml(b.email):""}</div>
@@ -12962,10 +12992,10 @@ async function openLiveMessageSyncSettingsSheet(){
 // grid, booking form — but has no backend to call yet, so it runs in a clearly
 // labeled "not connected" demo mode until API_BASE_URL points at a real one.
 function generateBookingWidgetFile(){
-  const slotDuration = document.getElementById("obSlotDuration")?.value || "30";
-  const startTime = document.getElementById("obStartTime")?.value || "09:00";
-  const endTime = document.getElementById("obEndTime")?.value || "19:00";
-  const daysAhead = document.getElementById("obDaysAhead")?.value || "14";
+  const slotDuration = __oc(document.getElementById("obSlotDuration"), __o=>__o.value) || "30";
+  const startTime = __oc(document.getElementById("obStartTime"), __o=>__o.value) || "09:00";
+  const endTime = __oc(document.getElementById("obEndTime"), __o=>__o.value) || "19:00";
+  const daysAhead = __oc(document.getElementById("obDaysAhead"), __o=>__o.value) || "14";
   const widgetHtml = `<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Book an Appointment</title>
@@ -13818,7 +13848,7 @@ async function renderCommBulkGreetings(body){
       btn.onclick = async ()=>{
         const batch = batches[parseInt(btn.dataset.sendbatch)];
         const bcc = batch.map(p=>p.email).join(",");
-        const resolvedMsg = message.split("{patientName}").join("").split("{clinicName}").join((await dbGetAll("settings"))[0]?.doctorName||"our clinic");
+        const resolvedMsg = message.split("{patientName}").join("").split("{clinicName}").join(__oc((await dbGetAll("settings"))[0], __o=>__o.doctorName)||"our clinic");
         window.open(`mailto:?bcc=${encodeURIComponent(bcc)}&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(resolvedMsg)}`, "_blank");
         for(const p of batch){
           await logComm({channel:"Email", recipientType:"Patient", recipientName:p.name, recipientContact:p.email, message: resolvedMsg, patientId: p.id});
@@ -15258,7 +15288,7 @@ async function checkLowStockNotifications(){
     await createLoggedNotification({
       id: uid("notif"), type:"low_stock_inv", relatedId:item.id, monthKey:dayKey,
       title: "Low Stock: "+item.name,
-      message: item.name+" is running low in Inventory ("+(item.quantityInStock??0)+" "+(item.unit||"")+" left, alert threshold "+(item.lowStockThreshold??DEFAULT_LOW_STOCK_THRESHOLD)+").",
+      message: item.name+" is running low in Inventory ("+(__nz(item.quantityInStock, 0))+" "+(item.unit||"")+" left, alert threshold "+(__nz(item.lowStockThreshold, DEFAULT_LOW_STOCK_THRESHOLD))+").",
       read:false, createdAt: nowIso()
     });
     firedAny = true;
@@ -15271,7 +15301,7 @@ async function checkLowStockNotifications(){
     await createLoggedNotification({
       id: uid("notif"), type:"low_stock_pharma", relatedId:p.id, monthKey:dayKey,
       title: "Low Stock: "+p.name,
-      message: p.name+" is running low in Pharmacy ("+(p.stock??0)+" left, alert threshold "+(p.lowStockThreshold??0)+").",
+      message: p.name+" is running low in Pharmacy ("+(__nz(p.stock, 0))+" left, alert threshold "+(__nz(p.lowStockThreshold, 0))+").",
       read:false, createdAt: nowIso()
     });
     firedAny = true;
@@ -15402,7 +15432,7 @@ async function renderFinReports(body){
   all = finFilterByPeriod(all, finReportFilter.period, finReportFilter.customStart, finReportFilter.customEnd);
   const inc = all.filter(t=>t.type==="Income").reduce((s,t)=>s+Number(t.amount||0),0);
   const exp = all.filter(isCountableExpense).reduce((s,t)=>s+Number(t.amount||0),0);
-  const periodLabel = FIN_PERIOD_OPTIONS.find(o=>o.value===finReportFilter.period)?.label || "All Time";
+  const periodLabel = __oc(FIN_PERIOD_OPTIONS.find(o=>o.value===finReportFilter.period), __o=>__o.label) || "All Time";
   body.innerHTML = `
     <div class="field" style="margin-bottom:14px;">
       <select id="finReportClinic">
@@ -15591,7 +15621,7 @@ async function openMonthlyConsolidatedReport(){
     const lines = [headers].concat(rowsFor());
     lines.push([]); lines.push(["Doctor-wise "+st.year, "Amount", "Treatments"]);
     Object.entries(yearDoc).forEach(([d,v])=> lines.push([d, Math.round(v.amount*100)/100, v.count]));
-    const csv = lines.map(r=> r.map(x=> `"${String(x??"").replace(/"/g,'""')}"`).join(",")).join("\n");
+    const csv = lines.map(r=> r.map(x=> `"${String(__nz(x, "")).replace(/"/g,'""')}"`).join(",")).join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], {type:"text/csv"}));
     a.download = "Monthly report "+st.year+(st.clinicId? " - "+((clinics.find(c=>c.id===st.clinicId)||{}).name||"") : "")+".csv";
@@ -15616,7 +15646,7 @@ async function exportFinanceCSV(filteredList){
   const cols = ["date","type","amount","clinic","category","paymentMode","description","notes"];
   const rows = all.map(t=>{
     const rec = Object.assign({}, t, {clinic: finClinicLabel(clinics, t.clinicId)});
-    return cols.map(k=> `"${String(rec[k]??"").replace(/"/g,'""')}"`).join(",");
+    return cols.map(k=> `"${String(__nz(rec[k], "")).replace(/"/g,'""')}"`).join(",");
   });
   const csv = [cols.join(","), ...rows].join("\n");
   const blob = new Blob([csv], {type:"text/csv"});
@@ -15653,7 +15683,7 @@ function invDaysUntil(dateKey){
 }
 function invStatus(item){
   const days = invDaysUntil(item.expiryDate);
-  const lowStock = Number(item.quantityInStock) <= Number(item.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD);
+  const lowStock = Number(item.quantityInStock) <= Number(__nz(item.lowStockThreshold, DEFAULT_LOW_STOCK_THRESHOLD));
   if(days!==null && days<0) return "Expired";
   if(days!==null && days<=30) return "Expiring";
   if(lowStock) return "Low";
@@ -17938,7 +17968,7 @@ async function openReportDetail(reportId){
 // ---- Generic report export (used across every report page) ----
 function downloadCSV(filename, headers, rows){
   const esc = (v)=>{
-    const s = String(v??"");
+    const s = String(__nz(v, ""));
     return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s;
   };
   const lines = [headers.map(esc).join(",")].concat(rows.map(r=> r.map(esc).join(",")));
@@ -17959,7 +17989,7 @@ async function openPrintableReportPDF(title, headers, rows, summaryLines){
     ${summaryLines && summaryLines.length? `<p style="margin:0 0 12px;font-size:13px;">${summaryLines.map(escapeHtml).join(" &nbsp;·&nbsp; ")}</p>` : ""}
     <table>
       <thead><tr>${headers.map(h=>`<th>${escapeHtml(h)}</th>`).join("")}</tr></thead>
-      <tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${escapeHtml(String(c??""))}</td>`).join("")}</tr>`).join("")}</tbody>
+      <tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${escapeHtml(String(__nz(c, "")))}</td>`).join("")}</tr>`).join("")}</tbody>
     </table>
   `;
   printDocument({ title, clinic: clinics[0], docDate: new Date().toLocaleDateString(), bodyHtml });
@@ -18020,7 +18050,7 @@ async function renderReportDetailPage(def){
     const result = runner ? await runner(reportFilters) : {columns:[], rows:[]};
     let rows = result.rows;
     const nq = normalizeStr(reportSearchQuery);
-    if(nq) rows = rows.filter(row=> row.some(cell=> normalizeStr(String(cell??"")).includes(nq)));
+    if(nq) rows = rows.filter(row=> row.some(cell=> normalizeStr(String(__nz(cell, ""))).includes(nq)));
     return { title: def.title, headers: result.columns, rows, summaryLines: (result.summary||[]).map(s=> s.label+": "+s.value) };
   });
 
@@ -18150,7 +18180,7 @@ async function runAndRenderReport(def, preservePage){
   const result = await runner(reportFilters);
   const nq = normalizeStr(reportSearchQuery);
   if(nq){
-    result.rows = result.rows.filter(row=> row.some(cell=> normalizeStr(String(cell??"")).includes(nq)));
+    result.rows = result.rows.filter(row=> row.some(cell=> normalizeStr(String(__nz(cell, ""))).includes(nq)));
   }
   const totalPages = Math.max(1, Math.ceil(result.rows.length/PAGE_SIZE));
   if(reportPage>totalPages) reportPage = totalPages;
@@ -18165,7 +18195,7 @@ async function runAndRenderReport(def, preservePage){
     ${result.rows.length ? `<div class="list-card" style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
         <thead><tr>${result.columns.map(c=>`<th style="text-align:left;padding:10px 12px;color:var(--grey);font-weight:700;font-size:11px;text-transform:uppercase;border-bottom:1px solid var(--off-white);white-space:nowrap;">${escapeHtml(c)}</th>`).join("")}</tr></thead>
-        <tbody>${shownRows.map(r=>`<tr>${r.map(cell=>`<td style="padding:9px 12px;border-bottom:1px solid var(--off-white);white-space:nowrap;">${escapeHtml(String(cell??""))}</td>`).join("")}</tr>`).join("")}</tbody>
+        <tbody>${shownRows.map(r=>`<tr>${r.map(cell=>`<td style="padding:9px 12px;border-bottom:1px solid var(--off-white);white-space:nowrap;">${escapeHtml(String(__nz(cell, "")))}</td>`).join("")}</tr>`).join("")}</tbody>
       </table>
       ${paginationBarHtml("report", result.rows.length, reportPage)}
     </div>` : `<div class="empty-card"><b>No data for this filter</b>Try widening the date range or clearing the clinic filter.</div>`}
@@ -18180,7 +18210,7 @@ async function runAndRenderReport(def, preservePage){
 }
 
 function downloadCSV(filenameBase, columns, rows){
-  const esc = (v)=> `"${String(v??"").replace(/"/g,'""')}"`;
+  const esc = (v)=> `"${String(__nz(v, "")).replace(/"/g,'""')}"`;
   const csv = [columns.map(esc).join(","), ...rows.map(r=>r.map(esc).join(","))].join("\n");
   const blob = new Blob([csv], {type:"text/csv"});
   const url = URL.createObjectURL(blob);
@@ -18199,7 +18229,7 @@ function printReport(title, result){
   const w = window.open("", "_blank");
   if(!w){ showToast("Please allow pop-ups to export as PDF"); return; }
   const summaryHtml = (result.summary||[]).map(s=>`<div style="display:inline-block;margin-right:24px;"><b>${escapeHtml(String(s.value))}</b> — ${escapeHtml(s.label)}</div>`).join("");
-  const rowsHtml = result.rows.map(r=>`<tr>${r.map(c=>`<td style="padding:6px 10px;border-bottom:1px solid #ddd;">${escapeHtml(String(c??""))}</td>`).join("")}</tr>`).join("");
+  const rowsHtml = result.rows.map(r=>`<tr>${r.map(c=>`<td style="padding:6px 10px;border-bottom:1px solid #ddd;">${escapeHtml(String(__nz(c, "")))}</td>`).join("")}</tr>`).join("");
   w.document.write(`
     <!DOCTYPE html><html><head><title>${escapeHtml(title)}</title>
     <style>
@@ -25419,7 +25449,7 @@ async function openPerioChartDetail(chartId, patient, body){
             <b>Tooth ${escapeHtml(tooth)}</b>
             <button class="qmenu-btn" data-periotoothmenu="${escapeAttr(tooth)}" style="transform:none;">${icon('settings',16)}</button>
           </div>
-          <div class="note-meta">Pocket: ${(f.pocketDepth||[]).join("-")||"—"} · Recession: ${escapeHtml(f.recession||"0")} · CAL: ${escapeHtml(String(f.cal ?? "—"))}</div>
+          <div class="note-meta">Pocket: ${(f.pocketDepth||[]).join("-")||"—"} · Recession: ${escapeHtml(f.recession||"0")} · CAL: ${escapeHtml(String(__nz(f.cal, "—")))}</div>
           <div class="note-meta">${f.bop?"BOP ":""}${f.plaque?"Plaque ":""}${f.calculus?"Calculus ":""}${f.furcation?"Furcation:"+escapeHtml(f.furcation)+" ":""}${f.mobility?"Mobility:"+escapeHtml(f.mobility):""}</div>
         </div>
       `).join("") : `<div class="empty-card"><b>No teeth charted yet</b></div>`}
@@ -27056,7 +27086,7 @@ STR_RENDER.Report = async (body)=>{
       bodyHtml: `<h3 style="margin:0 0 8px;">Autoclave Sterilization Register — ${new Date(m+"-01T00:00:00").toLocaleDateString(undefined,{month:"long",year:"numeric"})}</h3>
         <p style="font-size:11px;margin:0 0 8px;">${l.length} cycles · ${l.filter(c=>c.result==="Fail").length} failed · ${l.filter(c=>c.bi==="Pass"||c.bi==="Fail").length} biological indicator tests</p>
         <table style="width:100%;border-collapse:collapse;font-size:9.5px;"><thead><tr>${cols.slice(0,13).map(h=>`<th style="border:1px solid #999;padding:3px;text-align:left;">${h}</th>`).join("")}</tr></thead>
-        <tbody>${toRows(l).map(r=>`<tr>${r.slice(0,13).map(v=>`<td style="border:1px solid #bbb;padding:3px;">${escapeHtml(String(v??""))}</td>`).join("")}</tr>`).join("")}</tbody></table>
+        <tbody>${toRows(l).map(r=>`<tr>${r.slice(0,13).map(v=>`<td style="border:1px solid #bbb;padding:3px;">${escapeHtml(String(__nz(v, "")))}</td>`).join("")}</tr>`).join("")}</tbody></table>
         <div style="display:flex;justify-content:space-between;margin-top:30px;font-size:11px;"><div style="border-top:1px solid #333;padding-top:3px;width:40%;">Checked by (Infection control in-charge)</div><div style="border-top:1px solid #333;padding-top:3px;width:30%;">Date</div></div>`,
       signHtml:"" });
   };
@@ -27074,7 +27104,7 @@ function downloadXlsx(filenameBase, sheets){
   sheets.forEach((s, i)=>{
     const rows = (s.rows||[]).map(r=> r.map(v=> (typeof v==="string" && v!=="" && /^-?\d+(\.\d+)?$/.test(v.replace(/,/g,"")) && !/^0\d/.test(v)) ? Number(v.replace(/,/g,"")) : (v==null? "" : v)));
     const ws = XLSX.utils.aoa_to_sheet([s.columns||[]].concat(rows));
-    ws["!cols"] = (s.columns||[]).map((c, ci)=> ({ wch: Math.min(48, Math.max(String(c).length, ...rows.slice(0,300).map(r=> String(r[ci]??"").length)) + 2) }));
+    ws["!cols"] = (s.columns||[]).map((c, ci)=> ({ wch: Math.min(48, Math.max(String(c).length, ...rows.slice(0,300).map(r=> String(__nz(r[ci], "")).length)) + 2) }));
     let name = String(s.name||("Sheet"+(i+1))).replace(/[\\\/\?\*\[\]:]/g," ").slice(0,31) || ("Sheet"+(i+1));
     while(used.has(name)) name = name.slice(0,28)+"_"+i;
     used.add(name);
@@ -28294,7 +28324,7 @@ AIS_RENDER.inventory = async (body)=>{
     if(avg>0){ urgency = daysLeft<=7? "CRITICAL" : daysLeft<=14? "SOON" : daysLeft<=30? "NORMAL" : daysLeft>90? "EXCESS" : "OK"; }
     else if(i.lowStockThreshold && stock<=Number(i.lowStockThreshold)) urgency = "SOON";
     return {i, avg, stock, daysLeft, need, urgency, used90: used[i.id]||0};
-  }).sort((a,b)=> ["CRITICAL","SOON","NORMAL","EXCESS","OK"].indexOf(a.urgency) - ["CRITICAL","SOON","NORMAL","EXCESS","OK"].indexOf(b.urgency) || (a.daysLeft??9999)-(b.daysLeft??9999));
+  }).sort((a,b)=> ["CRITICAL","SOON","NORMAL","EXCESS","OK"].indexOf(a.urgency) - ["CRITICAL","SOON","NORMAL","EXCESS","OK"].indexOf(b.urgency) || (__nz(a.daysLeft, 9999))-(__nz(b.daysLeft, 9999)));
   const c = {}; rows.forEach(r=> c[r.urgency] = (c[r.urgency]||0)+1);
   body.innerHTML = `
     <div class="ais-kpis">
@@ -29011,7 +29041,7 @@ async function openAiRxCheck(patient){
     if(!document.getElementById("aiRxBody")) return;
     const ov = r.overall==="danger" ? ["danger","⛔ Problems found"] : r.overall==="caution" ? ["caution","⚠ Please review"] : ["ok","✓ No problems found"];
     const sevOrder = {high:0, moderate:1, low:2};
-    const issues = (r.issues||[]).slice().sort((a,b)=> (sevOrder[a.severity]??3)-(sevOrder[b.severity]??3));
+    const issues = (r.issues||[]).slice().sort((a,b)=> (__nz(sevOrder[a.severity], 3))-(__nz(sevOrder[b.severity], 3)));
     body.innerHTML = `
       <div class="ai-verdict ${ov[0]}"><b>${ov[1]}</b>${r.summary? `<div>${escapeHtml(r.summary)}</div>`:""}</div>
       ${issues.length? issues.map(x=>`
@@ -31618,7 +31648,7 @@ function groupPatientDocuments(docs){
 
 function openImageViewer(src, shareOpts){
   const wrap = document.createElement("div");
-  wrap.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.92);z-index:700;display:flex;align-items:center;justify-content:center;flex-direction:column;";
+  wrap.style.cssText = "position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,0.92);z-index:700;display:flex;align-items:center;justify-content:center;flex-direction:column;";
   wrap.innerHTML = `
     <button id="imgViewerClose" style="position:absolute;top:16px;right:16px;background:rgba(255,255,255,0.15);border:none;color:white;width:40px;height:40px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;">${icon('close',20)}</button>
     <img src="${src}" style="max-width:92%;max-height:75%;border-radius:8px;">
@@ -31709,7 +31739,7 @@ const HW_PAGEN_SIZE = { w: 1240, h: 1690 };   // ~180mm x ~245mm at ~175dpi
 
 function openHandwrittenPrescriptionPad(patient){
   const wrap = document.createElement("div");
-  wrap.style.cssText = "position:fixed;inset:0;background:#e8e8e8;z-index:750;display:flex;flex-direction:column;";
+  wrap.style.cssText = "position:fixed;top:0;right:0;bottom:0;left:0;background:#e8e8e8;z-index:750;display:flex;flex-direction:column;";
   wrap.innerHTML = `
     <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:#1a1a1a;">
       <button id="hwClose" style="background:rgba(255,255,255,0.15);border:none;color:white;width:36px;height:36px;border-radius:8px;flex-shrink:0;">${icon('close',18)}</button>
@@ -31931,7 +31961,7 @@ function openHandwrittenPrescriptionPad(patient){
 
 function openXrayAnnotationTool(xrayId, patient, tabBody){
   const wrap = document.createElement("div");
-  wrap.style.cssText = "position:fixed;inset:0;background:#111;z-index:750;display:flex;flex-direction:column;";
+  wrap.style.cssText = "position:fixed;top:0;right:0;bottom:0;left:0;background:#111;z-index:750;display:flex;flex-direction:column;";
   wrap.innerHTML = `
     <div style="display:flex;align-items:center;gap:10px;padding:12px;background:#1a1a1a;">
       <button id="xatClose" style="background:rgba(255,255,255,0.15);border:none;color:white;width:36px;height:36px;border-radius:8px;">${icon('close',18)}</button>
@@ -32138,9 +32168,9 @@ async function shareFileToChannel(dataUrl, opts, channel){
       await navigator.share({
         files: [file],
         title: label || "File",
-        text: `${label || "File"} for ${patient?.name || "patient"}`
+        text: `${label || "File"} for ${__oc(patient, __o=>__o.name) || "patient"}`
       });
-      logActivity(`Shared ${label||"file"} with ${patient?.name||"patient"}`, patient?{patientId:patient.id}:{});
+      logActivity(`Shared ${label||"file"} with ${__oc(patient, __o=>__o.name)||"patient"}`, patient?{patientId:patient.id}:{});
       return;
     }catch(e){
       if(e && e.name === "AbortError") return; // person cancelled the share sheet — not an error
@@ -32158,14 +32188,14 @@ async function shareFileToChannel(dataUrl, opts, channel){
   setTimeout(()=>{
     if(channel==="whatsapp"){
       openWhatsAppComposer({
-        toName: patient?.name, toNumber: patient?(patient.whatsappNumber||patient.mobile):null, patientId: patient?.id,
+        toName: __oc(patient, __o=>__o.name), toNumber: patient?(patient.whatsappNumber||patient.mobile):null, patientId: __oc(patient, __o=>__o.id),
         title: "Share "+(label||"File"),
-        message: `Hi ${patient?.name||""}, sharing your ${label||"file"} — please see the attached image.`
+        message: `Hi ${__oc(patient, __o=>__o.name)||""}, sharing your ${label||"file"} — please see the attached image.`
       });
     }else{
-      const subject = encodeURIComponent((label||"File")+" — "+(patient?.name||""));
-      const body = encodeURIComponent(`Hi ${patient?.name||""},\n\nPlease find your ${label||"file"} attached.\n\n(The file was just downloaded to your device — attach it here before sending.)`);
-      window.open(`mailto:${patient?.email||""}?subject=${subject}&body=${body}`, "_blank");
+      const subject = encodeURIComponent((label||"File")+" — "+(__oc(patient, __o=>__o.name)||""));
+      const body = encodeURIComponent(`Hi ${__oc(patient, __o=>__o.name)||""},\n\nPlease find your ${label||"file"} attached.\n\n(The file was just downloaded to your device — attach it here before sending.)`);
+      window.open(`mailto:${__oc(patient, __o=>__o.email)||""}?subject=${subject}&body=${body}`, "_blank");
     }
   }, 400);
 }
@@ -32852,7 +32882,7 @@ async function renderBillingTab(body, patientId, patient){
             </div>
           </div>
           <div class="note-meta">${c.insurer? escapeHtml(c.insurer)+" · ":""}Claimed ${new Date(c.claimDate).toLocaleDateString()}</div>
-          ${c.invoiceId? `<div class="note-meta" style="margin-top:2px;">Invoice: ${escapeHtml(allInvoicesForClaims.find(i=>i.id===c.invoiceId)?.invoiceNumber||"—")}</div>` : ""}
+          ${c.invoiceId? `<div class="note-meta" style="margin-top:2px;">Invoice: ${escapeHtml(__oc(allInvoicesForClaims.find(i=>i.id===c.invoiceId), __o=>__o.invoiceNumber)||"—")}</div>` : ""}
           <div class="note-meta" style="margin-top:2px;">Amount Claimed: ${finMoney(c.amountClaimed||0,cur)}</div>
           ${copaidByClaim[c.id]? `<div class="note-meta" style="margin-top:2px;color:var(--charcoal-2);">Co-paid by Patient: ${finMoney(copaidByClaim[c.id],cur)}</div>` : ""}
           ${c.status==="Reimbursed"? `
@@ -33532,8 +33562,8 @@ async function openQuickOpdForm(patient){
       if(section) section.classList.toggle("qopd-filled", !!test());
     });
   }
-  document.querySelector(".page")?.addEventListener("input", refreshFilledStatus);
-  document.querySelector(".page")?.addEventListener("change", refreshFilledStatus);
+  __oc(document.querySelector(".page"), __o=>__o.addEventListener("input", refreshFilledStatus));
+  __oc(document.querySelector(".page"), __o=>__o.addEventListener("change", refreshFilledStatus));
   wireFormBack(goBack);
   wireDoctorSelect("qopdDoctor");
   renderTreatmentRows();
@@ -35905,7 +35935,7 @@ async function printSelectedPerioCharts(selected, patient){
     return `
       <div class="row"><b>${new Date(c.date).toLocaleDateString()}</b>${c.clinician?"Dr. "+escapeHtml(c.clinician):""}</div>
       ${teeth.length? `<table><thead><tr><th>Tooth</th><th>Pocket (MB-B-DB-ML-L-DL)</th><th>Recession</th><th>CAL</th><th>Findings</th></tr></thead><tbody>
-        ${teeth.map(([t,f])=>`<tr><td>${escapeHtml(t)}</td><td>${(f.pocketDepth||[]).join("-")}</td><td>${escapeHtml(f.recession||"0")}</td><td>${escapeHtml(String(f.cal??""))}</td><td>${[f.bop&&"BOP",f.plaque&&"Plaque",f.calculus&&"Calculus",f.suppuration&&"Suppuration",f.furcation&&"Furcation: "+f.furcation,f.mobility&&"Mobility: "+f.mobility].filter(Boolean).map(escapeHtml).join(", ")}</td></tr>`).join("")}
+        ${teeth.map(([t,f])=>`<tr><td>${escapeHtml(t)}</td><td>${(f.pocketDepth||[]).join("-")}</td><td>${escapeHtml(f.recession||"0")}</td><td>${escapeHtml(String(__nz(f.cal, "")))}</td><td>${[f.bop&&"BOP",f.plaque&&"Plaque",f.calculus&&"Calculus",f.suppuration&&"Suppuration",f.furcation&&"Furcation: "+f.furcation,f.mobility&&"Mobility: "+f.mobility].filter(Boolean).map(escapeHtml).join(", ")}</td></tr>`).join("")}
       </tbody></table>` : `<div style="color:var(--grey);font-size:12.5px;">No teeth charted.</div>`}
       ${i<selected.length-1? `<div style="border-top:1px solid #eee;margin:10px 0;"></div>`:""}
     `;
@@ -36301,13 +36331,13 @@ function openStaffUserForm(existing){
   openSheet(`
     <button class="sheet-close" onclick="closeSheetOrReturn()">${icon('close',18)}</button>
     <h2>${isEdit? "Edit" : "Add"} Staff Login</h2>
-    <div class="field"><label>Name</label><input id="suName" value="${escapeAttr(existing?.displayName||'')}" placeholder="Staff member's name"></div>
-    <div class="field"><label>Email</label><input id="suEmail" type="email" value="${escapeAttr(existing?.email||'')}" ${isEdit?"disabled":""} placeholder="reception@clinic.com"></div>
+    <div class="field"><label>Name</label><input id="suName" value="${escapeAttr(__oc(existing, __o=>__o.displayName)||'')}" placeholder="Staff member's name"></div>
+    <div class="field"><label>Email</label><input id="suEmail" type="email" value="${escapeAttr(__oc(existing, __o=>__o.email)||'')}" ${isEdit?"disabled":""} placeholder="reception@clinic.com"></div>
     ${isEdit? "" : `<div class="field"><label>Password</label><input id="suPassword" type="password" placeholder="At least 6 characters"></div>`}
     <div class="section-title" style="margin-top:14px;">What can they see?</div>
     ${PERMISSION_MODULES.map(m=>`
       <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;margin-bottom:8px;cursor:pointer;">
-        <input type="checkbox" class="suPerm" data-perm="${m.key}" ${staffPermOn(existing?.permissions, m)?"checked":""} style="width:16px;height:16px;flex-shrink:0;"> ${escapeHtml(m.label)}
+        <input type="checkbox" class="suPerm" data-perm="${m.key}" ${staffPermOn(__oc(existing, __o=>__o.permissions), m)?"checked":""} style="width:16px;height:16px;flex-shrink:0;"> ${escapeHtml(m.label)}
       </label>
     `).join("")}
     <p style="margin:6px 0 14px;color:var(--grey);">Admin Panel, Settings, Backup &amp; Restore, Clinics, Doctors, and Trash always stay Admin-only.</p>
@@ -36323,7 +36353,7 @@ function openStaffUserForm(existing){
     const clinics = (await dbGetAll("clinics")).filter(c=>!c.archived);
     const sel = document.getElementById("suClinicRestrict");
     sel.innerHTML = `<option value="">All clinics (same as admin)</option>` +
-      clinics.map(c=>`<option value="${c.id}" ${existing?.restrictedClinicId===c.id?'selected':''}>${escapeHtml(c.name.replace('Healing Touch Dental – ',''))}${c.isAdminHub?' (Admin Hub)':''}</option>`).join("");
+      clinics.map(c=>`<option value="${c.id}" ${__oc(existing, __o=>__o.restrictedClinicId)===c.id?'selected':''}>${escapeHtml(c.name.replace('Healing Touch Dental – ',''))}${c.isAdminHub?' (Admin Hub)':''}</option>`).join("");
   })();
   document.getElementById("btnSaveStaffUser").onclick = async ()=>{
     const name = document.getElementById("suName").value.trim();
@@ -40571,7 +40601,7 @@ async function importPatientDataWorkbook(workbook, onProgress){
     if(externalId && byExternalId[externalId]) return byExternalId[externalId];
     if(!externalId && mobile && byMobile[mobile]) return byMobile[mobile];
     const p = Object.assign({
-      id: uid("pat"), code: nextPatientCodeFast(), name: extra?.name || (mobile? "Patient "+mobile : "Patient "+externalId),
+      id: uid("pat"), code: nextPatientCodeFast(), name: __oc(extra, __o=>__o.name) || (mobile? "Patient "+mobile : "Patient "+externalId),
       mobile, altMobile:"", email:"", dob:"", gender:"", address:"", city:"", occupation:"",
       referredBy:"", preferredClinicId: defaultClinicId, treatingDoctor:"", medicalAlerts:"",
       allergies:"", currentMedications:"", generalNotes:"", status:"Active", createdAt: nowIso(),
@@ -40991,7 +41021,7 @@ function getDefaultClinicId(clinics){
   const flagged = clinics.find(c=>c.isDefault && !c.archived);
   if(flagged) return flagged.id;
   const firstActive = clinics.find(c=>!c.archived);
-  return (firstActive || clinics[0])?.id || "";
+  return __oc((firstActive || clinics[0]), __o=>__o.id) || "";
 }
 
 // The clinic a NEW record for this patient should be saved under. A
