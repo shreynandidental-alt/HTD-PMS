@@ -19,8 +19,11 @@
 // with the cron job so both send through one single implementation.
 
 import { activeBackend, notConfiguredError, sendWhatsAppTemplate, sendWhatsAppText } from "./_lib/whatsapp.js";
+import testWhatsApp from "./_lib/test-whatsapp.js";
 
 export default async function handler(req, res) {
+  // "Test Connection" (/api/test-whatsapp is rewritten here in vercel.json).
+  if (req.query && req.query.__test === "1") return testWhatsApp(req, res);
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
   }
