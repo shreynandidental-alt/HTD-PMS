@@ -18755,6 +18755,7 @@ async function confirmEnterKiosk(){
     <p style="margin-bottom:10px;">Which clinic are patients registering for? You can switch clinics later from the kiosk's welcome screen.</p>
     <div style="display:grid;gap:8px;">${list.map(c=>`<button class="btn ${c.id===cur?'btn-primary':'btn-outline'} btn-block" data-kioskstart="${c.id}">${escapeHtml(kioskClinicLabel(c))}</button>`).join("")}</div>
     <p style="font-size:12px;color:var(--grey);margin-top:10px;">Kiosk Mode hides all other features until the exit PIN is entered.</p>
+    <p style="font-size:12px;color:var(--grey);margin-top:6px;">Old or slow iPad? Use the fast <b>Lite kiosk</b> instead: Settings → Kiosk Mode.</p>
   `);
   document.querySelectorAll("[data-kioskstart]").forEach(b=> b.onclick = ()=>{
     kioskClinicId = b.dataset.kioskstart;
@@ -40033,6 +40034,8 @@ async function openSettingsSheet(){
     <div class="section-title">Kiosk Mode</div>
     <div class="field"><label>Exit PIN</label><input id="sKioskPin" value="${escapeAttr(s.kioskExitPin)}" placeholder="4-6 digit PIN" inputmode="numeric" maxlength="6"></div>
     <p style="margin-top:-8px;">Required to leave Kiosk Mode and return to the full app. Set this before a patient uses the kiosk screen.</p>
+    <div class="field"><label>Lite kiosk for old iPads</label><div id="sLiteKiosk"></div></div>
+    <p style="margin-top:-8px;">For slow or old tablets (e.g. iPad mini 2): open <b>htd-pms.vercel.app/kiosk.html</b> on the tablet and type this key once. It registers patients without loading the whole PMS, so it's fast. The Exit PIN above opens its staff menu.</p>
     <div class="section-title">Team Chat</div>
     <div class="field"><label>Chat Mode</label>
       <select id="sTeamChatMode">
@@ -40073,6 +40076,37 @@ async function openSettingsSheet(){
     </div>
     <button class="btn btn-primary btn-block" id="btnSaveSettings">Save Settings</button>
   `);
+  // Lite kiosk device key (kiosk.html). Saved straight away; the main Save
+  // button keeps it too, since it's set on the same settings object.
+  const drawLiteKiosk = ()=>{
+    const box = document.getElementById("sLiteKiosk"); if(!box) return;
+    const k = s.kioskDeviceKey || "";
+    box.innerHTML = k
+      ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><code style="font-size:15px;font-weight:700;letter-spacing:.5px;background:var(--off-white);padding:8px 10px;border-radius:8px;">${escapeHtml(k)}</code>
+         <button type="button" class="btn btn-outline btn-sm" id="sLiteCopy">Copy link</button>
+         <button type="button" class="btn btn-outline btn-sm" id="sLiteNew">New key</button></div>`
+      : `<button type="button" class="btn btn-outline btn-sm" id="sLiteNew">Create device key</button>`;
+    const nb = document.getElementById("sLiteNew");
+    if(nb) nb.onclick = async ()=>{
+      if(k && !confirm("Make a new key? Kiosks using the old key will need the new one.")) return;
+      const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", a = new Uint32Array(20); let out = "";
+      crypto.getRandomValues(a);
+      for(let i=0;i<20;i++){ out += A[a[i] % A.length]; if(i%5===4 && i<19) out += "-"; }
+      const fresh = (await dbGetAll("settings"))[0] || s;
+      fresh.kioskDeviceKey = out; await dbPut("settings", fresh);
+      s.kioskDeviceKey = out;
+      logActivity("Created a Lite kiosk device key");
+      showToast("Kiosk device key created");
+      drawLiteKiosk();
+    };
+    const cb = document.getElementById("sLiteCopy");
+    if(cb) cb.onclick = async ()=>{
+      const link = location.origin + "/kiosk.html#k=" + k;
+      try{ await navigator.clipboard.writeText(link); showToast("Link copied — open it on the tablet"); }
+      catch(e){ prompt("Copy this link and open it on the tablet:", link); }
+    };
+  };
+  drawLiteKiosk();
   document.getElementById("sTeamChatMode").addEventListener("change", (e)=>{
     document.getElementById("sTeamChatWaWrap").style.display = e.target.value==="whatsapp" ? "" : "none";
     document.getElementById("sTeamChatDirectWrap").style.display = e.target.value==="direct" ? "" : "none";

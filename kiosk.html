@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="HTD Kiosk">
+<meta name="robots" content="noindex">
+<title>Healing Touch Dental · Patient Kiosk</title>
+<!--
+  Lite Kiosk — patient self-registration for slow / old tablets (iPad mini 2,
+  iOS 12). It loads no patient database: every step is one small request to
+  /api/kiosk, which reads only what that step needs.
+  Keep this file free of "?." and "??" and of flexbox "gap" (iOS 12 Safari).
+-->
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;background:#F6F6F4;color:#2E3336;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;}
+  body{min-height:100vh;}
+  .hdr{background:#000;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;position:-webkit-sticky;position:sticky;top:0;z-index:5;}
+  .hdr img{height:60px;display:block;}
+  .hdr button{background:rgba(255,255,255,.1);color:#C9CDD0;border:0;font-size:12px;padding:8px 12px;border-radius:8px;}
+  .body{display:flex;justify-content:center;padding:26px 16px 70px;}
+  .card{width:100%;max-width:560px;}
+  h1{font-family:Georgia,"Iowan Old Style","Palatino Linotype",serif;font-size:25px;font-weight:700;text-align:center;margin:0 0 6px;color:#22262A;}
+  .sub{text-align:center;color:#8A9296;font-size:15px;margin:0 0 24px;line-height:1.45;}
+  .clinicrow{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;margin:-8px 0 20px;font-size:14px;color:#8A9296;}
+  .clinicrow b{color:#2E3336;}
+  .clinicrow button{margin-left:10px;}
+  .field{margin-bottom:20px;}
+  .field label{display:block;font-size:14px;font-weight:700;color:#2E3336;margin-bottom:8px;}
+  .field input,.field textarea{width:100%;padding:14px 16px;border:2px solid #DADDE0;border-radius:12px;font-size:17px;background:#fff;color:#2E3336;-webkit-appearance:none;font-family:inherit;}
+  .field input:focus,.field textarea:focus{outline:none;border-color:#0E6F5C;}
+  .field input[readonly]{background:#EFEFEC;color:#8A9296;}
+  .chips{display:flex;flex-wrap:wrap;margin:-5px;}
+  .chip{margin:5px;padding:12px 18px;border-radius:12px;border:2px solid #DADDE0;background:#fff;font-size:15px;font-weight:600;color:#2E3336;}
+  .chip.on{background:#0E6F5C;border-color:#0E6F5C;color:#fff;}
+  .btn{display:block;width:100%;padding:18px;font-size:17px;font-weight:700;border-radius:14px;background:#0E6F5C;color:#fff;border:0;margin-top:6px;}
+  .btn:active{opacity:.85;}
+  .btn.outline{background:#fff;color:#0E6F5C;border:2px solid #0E6F5C;}
+  .btn.small{display:inline-block;width:auto;padding:8px 14px;font-size:13px;border-radius:10px;margin:0;}
+  .btn[disabled]{opacity:.6;}
+  .link{display:block;margin:16px auto 0;background:none;border:0;color:#0E6F5C;font-weight:700;font-size:14px;}
+  .err{color:#B4453A;font-size:14px;min-height:18px;margin:-10px 0 14px;}
+  .opt{display:block;width:100%;text-align:left;padding:16px 18px;border-radius:14px;border:2px solid #DADDE0;background:#fff;margin-bottom:12px;}
+  .opt .n{display:block;font-size:17px;font-weight:700;color:#2E3336;}
+  .opt .m{display:block;font-size:13px;color:#8A9296;margin-top:3px;}
+  .opt.new{border-style:dashed;border-color:#3FA88A;}
+  .opt.new .n{color:#0E6F5C;}
+  .select{padding:14px 16px;border:2px solid #DADDE0;border-radius:12px;background:#fff;font-size:16px;color:#8A9296;}
+  .select.set{color:#2E3336;}
+  .photo{display:flex;align-items:center;}
+  .photo .pv{width:74px;height:74px;border-radius:50%;background:#E4F2ED;overflow:hidden;flex-shrink:0;margin-right:14px;display:flex;align-items:center;justify-content:center;color:#0E6F5C;font-size:28px;}
+  .photo .pv img{width:100%;height:100%;object-fit:cover;}
+  .done{text-align:center;padding:30px 10px;}
+  .tick{width:88px;height:88px;border-radius:50%;background:#E4F2ED;color:#0E6F5C;font-size:46px;line-height:88px;margin:0 auto 20px;}
+  .done p{color:#8A9296;font-size:15.5px;line-height:1.5;margin:0 0 26px;}
+  .ov{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(20,23,26,.7);z-index:20;display:flex;align-items:center;justify-content:center;padding:16px;}
+  .box{background:#fff;border-radius:16px;padding:20px;width:100%;max-width:420px;max-height:88vh;overflow-y:auto;-webkit-overflow-scrolling:touch;}
+  .box h3{margin:0 0 12px;font-family:Georgia,serif;font-size:20px;}
+  .chk{display:flex;align-items:center;padding:12px 4px;border-bottom:1px solid #EEE;font-size:16px;}
+  .chk input{width:22px;height:22px;margin:0 12px 0 0;}
+  .row{display:flex;justify-content:flex-end;margin-top:14px;}
+  .row button{margin-left:10px;}
+  .spin{display:inline-block;width:18px;height:18px;border-radius:50%;border:3px solid rgba(255,255,255,.45);border-top-color:#fff;vertical-align:-3px;margin-right:8px;-webkit-animation:sp .8s linear infinite;animation:sp .8s linear infinite;}
+  .outline .spin,.opt .spin{border-color:rgba(14,111,92,.25);border-top-color:#0E6F5C;}
+  @-webkit-keyframes sp{to{-webkit-transform:rotate(360deg);}}
+  @keyframes sp{to{transform:rotate(360deg);}}
+  .toast{position:fixed;left:50%;bottom:30px;-webkit-transform:translateX(-50%);transform:translateX(-50%);background:#22262A;color:#fff;padding:12px 18px;border-radius:12px;font-size:15px;z-index:30;max-width:90%;text-align:center;}
+</style>
+</head>
+<body>
+<div class="hdr"><img src="data:image/jpeg;base64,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" alt="Healing Touch Dental"><button id="staffBtn" type="button">Staff</button></div>
+<div class="body"><div class="card" id="root"></div></div>
+<script>
+(function(){
+"use strict";
+var API = "/api/kiosk";
+var SOURCES = ["Google","Walk-in","Reference","Newspaper","Instagram","Flyers","Other"];
+var MEDICAL = ["None","Hypertension/Blood Pressure","Diabetes/Blood Sugar","Thyroid Disorder","Cardiac Disorder","Blood Disorder","Liver Disorder","Kidney Disorder","Lung Disorder/Breathing Disorder","Genetic Disorder","Pregnancy","Neurological Disorder","Others"];
+var root = document.getElementById("root");
+var st = { clinics: [], clinicId: "", mobile: "", patient: null, gender: "", source: "", medical: [], medicalOther: "", photo: "" };
+var idleTimer = null, doneTimer = null;
+
+function lsGet(k){ try{ return localStorage.getItem(k) || ""; }catch(e){ return ""; } }
+function lsSet(k, v){ try{ if(v) localStorage.setItem(k, v); else localStorage.removeItem(k); }catch(e){} }
+function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+function $(id){ return document.getElementById(id); }
+function toast(msg){
+  var t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t);
+  setTimeout(function(){ if(t.parentNode) t.parentNode.removeChild(t); }, 3200);
+}
+function mobileDigits(v){ var d = String(v || "").replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : d; }
+function clinicLabel(c){ return String((c && c.name) || "").replace(/^Healing Touch Dental\s*[|–\-]\s*/i, ""); }
+function currentClinic(){ for(var i=0;i<st.clinics.length;i++){ if(st.clinics[i].id === st.clinicId) return st.clinics[i]; } return null; }
+function brandName(){ var c = currentClinic(); return (c && /bubbles/i.test(c.name)) ? "Bubbles Dental" : "Healing Touch Dental"; }
+
+// Key from a setup link (#k=...) is stored on this device, then removed from the address bar.
+(function(){
+  var m = /[#&]k=([A-Za-z0-9-]+)/.exec(location.hash || "");
+  if(m){ lsSet("htdKioskKey", m[1]); try{ history.replaceState(null, "", location.pathname); }catch(e){ location.hash = ""; } }
+})();
+
+function api(action, data){
+  var body = data || {}; body.action = action;
+  return fetch(API, { method: "POST", headers: { "Content-Type": "application/json", "X-Kiosk-Key": lsGet("htdKioskKey") }, body: JSON.stringify(body) })
+    .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ j.httpStatus = r.status; return j; }); })
+    .then(function(j){
+      if(j.setup){ renderSetup(j.error); throw new Error("setup"); }
+      if(!j.ok && action !== "pin") throw new Error(j.error || "Something went wrong");
+      return j;
+    });
+}
+function busy(btn, text){
+  if(!btn) return function(){};
+  var old = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>' + esc(text || "Please wait…");
+  return function(){ if(document.body.contains(btn)){ btn.disabled = false; btn.innerHTML = old; } };
+}
+function fail(e, undo){ if(undo) undo(); if(e && e.message !== "setup") toast(e && e.message ? e.message : "Please check the internet and try again"); }
+
+// Return to the start screen after 2 minutes without a touch (protects the
+// previous patient's details).
+function armIdle(){
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(function(){ if(!$("kMobile")) renderStart(); }, 120000);
+}
+["touchstart","keydown","click"].forEach(function(ev){ document.addEventListener(ev, armIdle, true); });
+
+// ---------------- Setup ----------------
+function renderSetup(msg){
+  clearTimeout(doneTimer);
+  root.innerHTML =
+    '<h1>Set up this kiosk</h1>' +
+    '<div class="sub">On the PMS (computer), open <b>Settings → Kiosk Mode → Lite kiosk for old iPads</b>, create the device key and type it here. This is needed only once on this iPad.</div>' +
+    '<div class="field"><label>Kiosk device key</label><input id="kKey" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX"></div>' +
+    '<div class="err" id="kErr">' + esc(msg && lsGet("htdKioskKey") ? msg : "") + '</div>' +
+    '<button class="btn" id="kSave">Save &amp; Start</button>';
+  $("kSave").onclick = function(){
+    var k = ($("kKey").value || "").trim().toUpperCase().replace(/\s+/g, "");
+    if(k.length < 10){ $("kErr").textContent = "Please type the full key"; return; }
+    lsSet("htdKioskKey", k);
+    var undo = busy($("kSave"), "Checking…");
+    boot().catch(function(e){ fail(e, undo); });
+  };
+}
+
+// ---------------- Start ----------------
+function boot(){
+  return api("init").then(function(j){
+    st.clinics = j.clinics || [];
+    var saved = lsGet("htdKioskClinic");
+    st.clinicId = (saved && st.clinics.some(function(c){ return c.id === saved; })) ? saved : (j.defaultClinicId || (st.clinics[0] && st.clinics[0].id) || "");
+    renderStart();
+  });
+}
+function renderStart(){
+  clearTimeout(doneTimer);
+  st.mobile = ""; st.patient = null;
+  var c = currentClinic();
+  root.innerHTML =
+    '<h1>Welcome to ' + esc(brandName()) + '</h1>' +
+    '<div class="sub">Please enter your mobile number to begin.</div>' +
+    '<div class="clinicrow">📍 Registering at&nbsp;<b>' + esc(c ? clinicLabel(c) : "—") + '</b>' +
+      (st.clinics.length > 1 ? '<button class="btn outline small" id="kSwitch" type="button">Switch clinic</button>' : '') + '</div>' +
+    '<div class="field"><label>Mobile Number *</label><input id="kMobile" type="tel" inputmode="numeric" maxlength="14" placeholder="10-digit mobile number"></div>' +
+    '<div class="err" id="kErr"></div>' +
+    '<button class="btn" id="kGo">Continue</button>';
+  if($("kSwitch")) $("kSwitch").onclick = function(){ clinicPicker(renderStart); };
+  var go = function(){
+    var d = mobileDigits($("kMobile").value);
+    if(d.length !== 10){ $("kErr").textContent = "Please enter a valid 10-digit mobile number"; return; }
+    st.mobile = d;
+    var undo = busy($("kGo"), "Checking…");
+    api("lookup", { mobile: d }).then(function(j){
+      var list = j.patients || [];
+      if(list.length) renderPicker(list); else renderForm(null);
+    }).catch(function(e){ fail(e, undo); });
+  };
+  $("kGo").onclick = go;
+  $("kMobile").onkeydown = function(e){ if(e.keyCode === 13) go(); };
+}
+
+function clinicPicker(after){
+  var ov = document.createElement("div"); ov.className = "ov";
+  ov.innerHTML = '<div class="box"><h3>Choose Clinic</h3>' +
+    st.clinics.map(function(c){ return '<button class="opt" data-c="' + esc(c.id) + '"><span class="n">' + esc(clinicLabel(c)) + (c.id === st.clinicId ? " ✓" : "") + '</span></button>'; }).join("") +
+    '<button class="btn outline" id="kcCancel">Cancel</button></div>';
+  document.body.appendChild(ov);
+  $("kcCancel").onclick = function(){ document.body.removeChild(ov); };
+  Array.prototype.forEach.call(ov.querySelectorAll("[data-c]"), function(b){
+    b.onclick = function(){ st.clinicId = b.getAttribute("data-c"); lsSet("htdKioskClinic", st.clinicId); document.body.removeChild(ov); after(); };
+  });
+}
+
+// ---------------- Family picker ----------------
+function renderPicker(list){
+  root.innerHTML =
+    '<h1>Who\'s Here Today?</h1>' +
+    '<div class="sub">' + (list.length > 1 ? 'We found ' + list.length + ' patients registered with this number.' : 'We found a patient registered with this number.') + ' Please tap your name — or add yourself if you\'re not listed.</div>' +
+    list.map(function(p, i){ return '<button class="opt" data-i="' + i + '"><span class="n">' + esc(p.name) + '</span><span class="m">' + esc([p.age, p.gender].filter(Boolean).join(" · ")) + '</span></button>'; }).join("") +
+    '<button class="opt new" id="kNew"><span class="n">+ I\'m Not Listed — Register Me</span><span class="m">New family member using this number</span></button>' +
+    '<button class="link" id="kBack">← Use a different number</button>';
+  $("kBack").onclick = renderStart;
+  $("kNew").onclick = function(){ renderForm(null); };
+  Array.prototype.forEach.call(root.querySelectorAll("[data-i]"), function(b){
+    b.onclick = function(){ renderForm(list[+b.getAttribute("data-i")]); };
+  });
+}
+
+// ---------------- Form ----------------
+function medicalText(){ return st.medical.map(function(o){ return (o === "Others" && st.medicalOther) ? "Others: " + st.medicalOther : o; }).join(", "); }
+function renderForm(existing){
+  st.patient = existing; st.gender = ""; st.source = ""; st.medical = []; st.medicalOther = ""; st.photo = "";
+  var miss = existing ? existing.missing : { name:1, email:1, gender:1, dob:1, address:1, medicalAlerts:1, allergies:1, hearAboutUs:1, photo:1 };
+  var anyMissing = false; for(var k in miss){ if(miss[k]) anyMissing = true; }
+
+  if(existing && !anyMissing){
+    root.innerHTML =
+      '<div class="done"><div class="tick">✓</div><h1>Welcome back, ' + esc(existing.name) + '!</h1>' +
+      '<p>Your profile is already complete. Please have a seat — our team will call you shortly.</p>' +
+      '<button class="btn" id="kCheckin">Confirm Check-In</button><button class="link" id="kBack">← Use a different number</button></div>';
+    $("kBack").onclick = renderStart;
+    $("kCheckin").onclick = function(){
+      var undo = busy($("kCheckin"), "Checking in…");
+      api("checkin", { patientId: existing.id }).then(function(){ renderDone(existing.name, true); }).catch(function(e){ fail(e, undo); });
+    };
+    return;
+  }
+
+  var h = [];
+  h.push('<h1>' + (existing ? 'Welcome back, ' + esc(existing.name) + '!' : 'Welcome to ' + esc(brandName())) + '</h1>');
+  h.push('<div class="sub">' + (existing ? 'Just a few details to complete your profile.' : 'Please fill in your details to register with us.') + ' Fields marked * are required.</div>');
+  if(!existing || miss.name) h.push('<div class="field"><label>Full Name *</label><input id="fName" autocapitalize="words" placeholder="Your full name"></div>');
+  h.push('<div class="field"><label>Mobile Number *</label><input value="' + esc(st.mobile) + '" readonly></div>');
+  if(miss.email) h.push('<div class="field"><label>Email</label><input id="fEmail" type="email" autocapitalize="off" placeholder="you@example.com (optional)"></div>');
+  if(miss.gender) h.push('<div class="field"><label>Gender *</label><div class="chips" id="fGender">' + ["Male","Female","Other"].map(function(g){ return '<div class="chip" data-v="' + g + '">' + g + '</div>'; }).join("") + '</div></div>');
+  if(miss.dob) h.push('<div class="field"><label>Date of Birth *</label><input id="fDob" type="date" max="' + new Date().toISOString().slice(0,10) + '"></div>');
+  if(miss.address) h.push('<div class="field"><label>Address *</label><input id="fAddress" placeholder="Your address"></div>');
+  if(miss.medicalAlerts) h.push('<div class="field"><label>Medical History *</label><div class="select" id="fMedical">Tap to select — required</div></div>');
+  if(miss.allergies) h.push('<div class="field"><label>Allergy History</label><textarea id="fAllergy" rows="2" placeholder="Any known allergies — medicines, latex, etc. (optional)"></textarea></div>');
+  if(miss.photo) h.push('<div class="field"><label>Photo</label><div class="photo"><div class="pv" id="fPv">☺</div><div style="flex:1"><input type="file" accept="image/*" capture="user" id="fPhoto" style="display:none"><button type="button" class="btn outline" id="fPhotoBtn" style="margin:0">Take Photo (optional)</button></div></div></div>');
+  if(miss.hearAboutUs) h.push('<div class="field"><label>How did you hear about us? *</label><div class="chips" id="fSource">' + SOURCES.map(function(s){ return '<div class="chip" data-v="' + s + '">' + s + '</div>'; }).join("") + '</div></div>');
+  h.push('<button class="btn" id="fSubmit">' + (existing ? 'Save &amp; Check In' : 'Submit Registration') + '</button>');
+  h.push('<button class="link" id="kBack">← Use a different number</button>');
+  root.innerHTML = h.join("");
+  window.scrollTo(0, 0);
+  $("kBack").onclick = renderStart;
+
+  function chips(id, key){
+    var box = $(id); if(!box) return;
+    Array.prototype.forEach.call(box.querySelectorAll(".chip"), function(c){
+      c.onclick = function(){ st[key] = c.getAttribute("data-v"); Array.prototype.forEach.call(box.querySelectorAll(".chip"), function(x){ x.className = "chip" + (x === c ? " on" : ""); }); };
+    });
+  }
+  chips("fGender", "gender"); chips("fSource", "source");
+  if($("fMedical")) $("fMedical").onclick = medicalPicker;
+  if($("fPhotoBtn")){
+    $("fPhotoBtn").onclick = function(){ $("fPhoto").click(); };
+    $("fPhoto").onchange = function(e){
+      var file = e.target.files && e.target.files[0]; if(!file) return;
+      shrinkPhoto(file, 480, function(url){
+        if(!url){ toast("Couldn't read that photo — please try again"); return; }
+        st.photo = url; $("fPv").innerHTML = '<img src="' + url + '" alt="">'; $("fPhotoBtn").textContent = "Retake Photo";
+      });
+    };
+  }
+  $("fSubmit").onclick = function(){ submit(existing, miss); };
+}
+
+function medicalPicker(){
+  var sel = st.medical.slice(), other = st.medicalOther;
+  var ov = document.createElement("div"); ov.className = "ov";
+  ov.innerHTML = '<div class="box"><h3>Medical History</h3><div id="mList"></div>' +
+    '<div class="field" id="mOtherWrap" style="display:none;margin:12px 0 0"><input id="mOther" placeholder="Please specify"></div>' +
+    '<div class="row"><button class="btn outline small" id="mCancel">Cancel</button><button class="btn small" id="mOk">OK</button></div></div>';
+  document.body.appendChild(ov);
+  function draw(){
+    $("mList").innerHTML = MEDICAL.map(function(o){ return '<label class="chk"><input type="checkbox" data-o="' + esc(o) + '"' + (sel.indexOf(o) >= 0 ? " checked" : "") + '>' + esc(o) + '</label>'; }).join("");
+    $("mOtherWrap").style.display = sel.indexOf("Others") >= 0 ? "block" : "none";
+    $("mOther").value = other;
+    Array.prototype.forEach.call($("mList").querySelectorAll("input"), function(cb){
+      cb.onchange = function(){
+        var o = cb.getAttribute("data-o");
+        if(cb.checked){ if(o === "None") sel = ["None"]; else { sel = sel.filter(function(x){ return x !== "None"; }); if(sel.indexOf(o) < 0) sel.push(o); } }
+        else sel = sel.filter(function(x){ return x !== o; });
+        other = $("mOther").value; draw();
+      };
+    });
+  }
+  draw();
+  $("mCancel").onclick = function(){ document.body.removeChild(ov); };
+  $("mOk").onclick = function(){
+    st.medical = sel; st.medicalOther = ($("mOther").value || "").trim();
+    document.body.removeChild(ov);
+    var d = $("fMedical"); if(d){ var t = medicalText(); d.textContent = t || "Tap to select — required"; d.className = "select" + (t ? " set" : ""); }
+  };
+}
+
+function shrinkPhoto(file, maxW, cb){
+  var r = new FileReader();
+  r.onload = function(ev){
+    var img = new Image();
+    img.onload = function(){
+      try{
+        var sc = Math.min(1, maxW / img.width), w = Math.max(1, Math.round(img.width * sc)), h = Math.max(1, Math.round(img.height * sc));
+        var cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+        cv.getContext("2d").drawImage(img, 0, 0, w, h);
+        cb(cv.toDataURL("image/jpeg", 0.8));
+      }catch(e){ cb(""); }
+    };
+    img.onerror = function(){ cb(""); };
+    img.src = ev.target.result;
+  };
+  r.onerror = function(){ cb(""); };
+  r.readAsDataURL(file);
+}
+
+function val(id){ var el = $(id); return el ? (el.value || "").trim() : ""; }
+function submit(existing, miss){
+  var f = { name: val("fName"), email: val("fEmail"), dob: val("fDob"), address: val("fAddress"), allergies: val("fAllergy"),
+            gender: st.gender, hearAboutUs: st.source, medicalAlerts: medicalText() };
+  if((!existing || miss.name) && !f.name) return toast("Please enter your name");
+  if(miss.gender && !f.gender) return toast("Please select your gender");
+  if(miss.dob && !f.dob) return toast("Please enter your date of birth");
+  if(miss.address && !f.address) return toast("Please enter your address");
+  if(miss.medicalAlerts && !st.medical.length) return toast('Please select your medical history (choose "None" if not applicable)');
+  if(miss.hearAboutUs && !f.hearAboutUs) return toast("Please let us know how you heard about us");
+  var undo = busy($("fSubmit"), existing ? "Saving…" : "Registering…");
+  var p = existing
+    ? api("update", { patientId: existing.id, fields: f, photo: st.photo })
+    : api("register", { clinicId: st.clinicId, mobile: st.mobile, fields: f, photo: st.photo });
+  p.then(function(j){ renderDone(j.name || f.name, existing ? true : !!j.returning); }).catch(function(e){ fail(e, undo); });
+}
+
+// ---------------- Done ----------------
+function renderDone(name, returning){
+  root.innerHTML =
+    '<div class="done"><div class="tick">✓</div>' +
+    '<h1>' + (returning ? 'Welcome back, ' : 'Thank you, ') + esc(name) + '!</h1>' +
+    '<p>' + (returning ? 'Your details are on file and up to date. Please have a seat — our team will call you shortly.' : 'You\'re registered with ' + esc(brandName()) + '. Please hand the device back to our front desk.') + '</p>' +
+    '<button class="btn outline" id="kNext">Next Patient</button></div>';
+  window.scrollTo(0, 0);
+  $("kNext").onclick = renderStart;
+  clearTimeout(doneTimer); doneTimer = setTimeout(renderStart, 8000);
+}
+
+// ---------------- Staff menu (Kiosk Exit PIN) ----------------
+$("staffBtn").onclick = function(){
+  if(!lsGet("htdKioskKey")) return;
+  var ov = document.createElement("div"); ov.className = "ov";
+  ov.innerHTML = '<div class="box"><h3>Staff</h3><p style="color:#8A9296;margin:0 0 12px">Enter the Kiosk PIN.</p>' +
+    '<div class="field"><input id="pPin" type="password" inputmode="numeric" maxlength="6"></div><div class="err" id="pErr"></div>' +
+    '<button class="btn" id="pGo">Continue</button><button class="btn outline" id="pCancel" style="margin-top:10px">Cancel</button></div>';
+  document.body.appendChild(ov);
+  function close(){ if(ov.parentNode) document.body.removeChild(ov); }
+  $("pCancel").onclick = close;
+  $("pGo").onclick = function(){
+    var undo = busy($("pGo"), "Checking…");
+    api("pin", { pin: val("pPin") }).then(function(j){
+      if(!j.ok){ undo(); $("pErr").textContent = "Incorrect PIN"; $("pPin").value = ""; return; }
+      ov.querySelector(".box").innerHTML = '<h3>Staff Menu</h3>' +
+        '<button class="opt" id="sClinic"><span class="n">Switch clinic</span><span class="m">Now: ' + esc(clinicLabel(currentClinic())) + '</span></button>' +
+        '<button class="opt" id="sReload"><span class="n">Reload kiosk</span></button>' +
+        '<button class="opt" id="sPms"><span class="n">Open the full PMS</span><span class="m">Slow on this iPad</span></button>' +
+        '<button class="opt" id="sForget"><span class="n">Remove kiosk key from this iPad</span></button>' +
+        '<button class="btn outline" id="sClose">Close</button>';
+      $("sClose").onclick = close;
+      $("sClinic").onclick = function(){ close(); clinicPicker(renderStart); };
+      $("sReload").onclick = function(){ location.reload(); };
+      $("sPms").onclick = function(){ location.href = "/"; };
+      $("sForget").onclick = function(){ lsSet("htdKioskKey", ""); close(); renderSetup(""); };
+    }).catch(function(e){ fail(e, undo); });
+  };
+};
+
+// ---------------- Go ----------------
+if(!lsGet("htdKioskKey")) renderSetup("");
+else {
+  root.innerHTML = '<div class="done"><div class="tick" style="background:none"><span class="spin" style="width:40px;height:40px;border-width:5px;border-color:rgba(14,111,92,.2);border-top-color:#0E6F5C"></span></div><p>Loading…</p></div>';
+  boot().catch(function(e){ if(e.message !== "setup") root.innerHTML = '<div class="done"><p>Couldn\'t reach the server. Check the internet connection.</p><button class="btn" onclick="location.reload()">Try again</button></div>'; });
+}
+})();
+</script>
+</body>
+</html>
