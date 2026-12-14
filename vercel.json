@@ -4,5 +4,11 @@
       "path": "/api/cron-daily",
       "schedule": "30 3 * * *"
     }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/test-whatsapp",
+      "destination": "/api/send-whatsapp?__test=1"
+    }
   ]
 }
