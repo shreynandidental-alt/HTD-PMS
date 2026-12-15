@@ -113,3 +113,70 @@ export async function saveMessage(m) {
   await tRef.set(t, { merge: true });
   return doc;
 }
+
+// ---------------------------------------------------------------------------
+// Staff alerts: when a patient messages 7827913595, WhatsApp the doctor/staff
+// numbers saved in HT Buddy > Alerts (Firestore htbConfig/alerts), using the
+// approved "staff_alert" template:
+//   {{1}} patient  {{2}} details (their message)  {{3}} link to the chat.
+// Only for a new chat, or when the patient writes again after `gapHours`
+// (default 3) of silence - not for every line of one conversation.
+export async function getAlertConfig() {
+  const snap = await db().collection("htbConfig").doc("alerts").get();
+  const c = snap.exists ? snap.data() : {};
+  return {
+    on: c.on !== false && !!(c.numbers && c.numbers.length),
+    numbers: Array.isArray(c.numbers) ? c.numbers : [],
+    gapHours: Number(c.gapHours) > 0 ? Number(c.gapHours) : 3,
+    template: c.template || "staff_alert",
+    raw: c,
+  };
+}
+
+const oneLine = (s, n) => String(s || "").replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim().slice(0, n) || "-";
+
+export async function sendStaffAlert(to, patientLabel, details, phone, template) {
+  const link = "https://htd-pms.vercel.app/?htb=" + normPhone(phone);
+  const r = await graph(`${HTB_PHONE_ID()}/messages`, {
+    method: "POST",
+    body: {
+      messaging_product: "whatsapp", recipient_type: "individual", to: normPhone(to), type: "template",
+      template: {
+        name: template || "staff_alert", language: { code: "en" },
+        components: [{ type: "body", parameters: [
+          { type: "text", text: oneLine(patientLabel, 120) },
+          { type: "text", text: oneLine(details, 300) },
+          { type: "text", text: link },
+        ] }],
+      },
+    },
+  });
+  if (!r.ok) {
+    const e = r.data.error || {};
+    throw new Error((e.message || "Alert send failed") + (e.error_data && e.error_data.details ? " - " + e.error_data.details : ""));
+  }
+  return r.data.messages && r.data.messages[0] && r.data.messages[0].id;
+}
+
+// Called by the webhook after an incoming message is saved.
+// prevInboundAt = the thread's lastInboundAt BEFORE this message.
+export async function maybeAlertStaff(msg, prevInboundAt) {
+  try {
+    const cfg = await getAlertConfig();
+    if (!cfg.on) return;
+    const from = normPhone(msg.phone);
+    if (cfg.numbers.some((n) => normPhone(n) === from)) return; // the doctor replying to the alert itself
+    const gapMs = cfg.gapHours * 3600 * 1000;
+    if (prevInboundAt && new Date(msg.ts || Date.now()) - new Date(prevInboundAt) < gapMs) return;
+    const t = (await db().collection("waThreads").doc(from).get()).data() || {};
+    const who = (t.patientName || t.profileName || msg.profileName || "New contact") + " (+" + from + ")" + (t.patientId ? "" : " - not yet linked to a patient");
+    const details = previewOf(msg);
+    for (const n of cfg.numbers) {
+      try { await sendStaffAlert(n, who, details, from, cfg.template); }
+      catch (e) { console.error("[htb alert]", n, e.message); await db().collection("htbConfig").doc("alerts").set({ lastError: e.message, lastErrorAt: new Date().toISOString() }, { merge: true }); }
+    }
+    await db().collection("waThreads").doc(from).set({ lastAlertAt: new Date().toISOString() }, { merge: true });
+  } catch (e) {
+    console.error("[htb alert]", e.message);
+  }
+}
