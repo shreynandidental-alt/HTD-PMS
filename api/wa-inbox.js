@@ -8,8 +8,10 @@
 //   templates                       approved templates with their body text
 //   media      {mediaId}            a photo/document as a data: URL (<= 4 MB)
 //   status                          is the inbox receiving? (last webhook)
+//   alert_get / alert_save {numbers[], on, gapHours} / alert_test
+//                                   WhatsApp alerts to the doctor for new chats
 
-import { HTB_PHONE_ID, HTB_WABA_ID, db, graph, normPhone, saveMessage, verifyStaff } from "./_lib/htbuddy.js";
+import { HTB_PHONE_ID, HTB_WABA_ID, db, graph, normPhone, saveMessage, verifyStaff, getAlertConfig, sendStaffAlert } from "./_lib/htbuddy.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -107,6 +109,24 @@ export default async function handler(req, res) {
         const r = await graph(info.data.url, { raw: true });
         const buf = Buffer.from(await r.arrayBuffer());
         return res.json({ dataUrl: `data:${info.data.mime_type || "application/octet-stream"};base64,${buf.toString("base64")}`, mime: info.data.mime_type });
+      }
+      case "alert_get": {
+        const c = await getAlertConfig();
+        return res.json({ numbers: c.numbers, on: c.raw.on !== false, gapHours: c.gapHours, lastError: c.raw.lastError || "", lastErrorAt: c.raw.lastErrorAt || "", updatedBy: c.raw.updatedBy || "" });
+      }
+      case "alert_save": {
+        const numbers = (Array.isArray(b.numbers) ? b.numbers : String(b.numbers || "").split(/[,\s]+/))
+          .map((n) => normPhone(n)).filter((n) => n.length >= 11 && n.length <= 15).slice(0, 5);
+        const gap = Math.min(48, Math.max(0.25, Number(b.gapHours) || 3));
+        await fs.collection("htbConfig").doc("alerts").set({ numbers, on: b.on !== false, gapHours: gap, updatedBy: who.email, updatedAt: new Date().toISOString(), lastError: "" }, { merge: true });
+        return res.json({ ok: true, numbers, gapHours: gap });
+      }
+      case "alert_test": {
+        const c = await getAlertConfig();
+        if (!c.numbers.length) throw Object.assign(new Error("Add your WhatsApp number first"), { status: 400 });
+        const ids = [];
+        for (const n of c.numbers) ids.push(await sendStaffAlert(n, "Test alert", "This is how HT Buddy will tell you about new patient chats.", c.numbers[0], c.template));
+        return res.json({ ok: true, sent: ids.length });
       }
       case "status": {
         const snap = await fs.collection("waThreads").orderBy("lastAt", "desc").limit(30).get();

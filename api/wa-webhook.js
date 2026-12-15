@@ -9,7 +9,7 @@
 // checked and unsigned/forged requests are rejected.
 
 import crypto from "node:crypto";
-import { HTB_PHONE_ID, saveMessage, db } from "./_lib/htbuddy.js";
+import { HTB_PHONE_ID, saveMessage, db, normPhone, maybeAlertStaff } from "./_lib/htbuddy.js";
 
 export const config = { api: { bodyParser: false } };
 
@@ -76,7 +76,13 @@ export default async function handler(req, res) {
       for (const ch of entry.changes || []) {
         const v = ch.value || {};
         if (!v.metadata || v.metadata.phone_number_id !== phoneId) continue;
-        for (const msg of v.messages || []) await saveMessage(fromIncoming(msg, v.contacts));
+        for (const msg of v.messages || []) {
+          const m = fromIncoming(msg, v.contacts);
+          const prev = await db().collection("waThreads").doc(normPhone(m.phone)).get().catch(() => null);
+          const prevIn = prev && prev.exists ? prev.data().lastInboundAt : null;
+          const saved = await saveMessage(m);
+          await maybeAlertStaff(saved, prevIn); // WhatsApp alert to the doctor (HT Buddy > Alerts)
+        }
         for (const st of v.statuses || []) {
           const ref = db().collection("waMessages").doc(st.id);
           const snap = await ref.get();
