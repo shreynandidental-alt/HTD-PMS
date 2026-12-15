@@ -27290,6 +27290,7 @@ async function renderHtBuddy(){
       <div style="flex:1;min-width:180px;"><h2 class="brand-serif" style="margin:0;font-size:20px;">HT Buddy</h2>
         <div style="font-size:12.5px;color:var(--grey);">WhatsApp ${HTB_NUMBER_LABEL} · patient chats</div></div>
       <span id="htbConn" class="status-pill" style="background:var(--grey-light);color:var(--charcoal-2);">Checking…</span>
+      <button class="btn btn-outline btn-sm" id="htbAlerts" title="WhatsApp alerts to your phone for new patient chats">🔔 Alerts</button>
       <button class="btn btn-primary btn-sm" id="htbNew">${icon('plus',14)} New chat</button>
     </div>
     <div class="htb-shell" id="htbShell">
@@ -27302,6 +27303,7 @@ async function renderHtBuddy(){
   </div>`;
   document.getElementById("htbSearch").oninput = (e)=>{ htbFilter = e.target.value; htbDrawThreads(); };
   document.getElementById("htbNew").onclick = htbNewChat;
+  document.getElementById("htbAlerts").onclick = htbOpenAlerts;
   await htbLoadThreads();
   if(htbActive) htbOpen(htbActive, true);
   clearInterval(htbListTimer); htbListTimer = setInterval(()=>{ if(!document.getElementById("htbRoot")){ clearInterval(htbListTimer); clearInterval(htbTimer); return; } htbLoadThreads(); }, 9000);
@@ -27309,6 +27311,44 @@ async function renderHtBuddy(){
     if(s.lastInbound){ el.textContent = "● Live · last message "+htbTime(s.lastInbound); el.style.background="#E7F6EC"; el.style.color="#166534"; }
     else { el.textContent = "Waiting for first incoming message"; el.style.background="#FFF4E0"; el.style.color="#92400e"; }
   }).catch(e=>{ const el = document.getElementById("htbConn"); if(el){ el.textContent = "Not connected: "+e.message; el.style.background="#FEE4E2"; el.style.color="#b42318"; } });
+}
+// WhatsApp alerts to the doctor's own phone when a patient messages
+// 7827913595 (sent by the server with the "staff_alert" template; saved in
+// Firestore htbConfig/alerts). One alert per new chat, or when the patient
+// writes again after the quiet gap.
+async function htbOpenAlerts(){
+  openSheet(`<button class="sheet-close" onclick="closeSheet()">${icon('close',18)}</button><h2>🔔 New Chat Alerts</h2><div id="htbAlBody"><div class="empty-card">Loading…</div></div>`);
+  let c;
+  try{ c = await htbApi("alert_get"); }
+  catch(e){ document.getElementById("htbAlBody").innerHTML = `<div class="ais-err">${escapeHtml(e.message)}</div>`; return; }
+  const box = document.getElementById("htbAlBody"); if(!box) return;
+  box.innerHTML = `
+    <p style="margin-top:0;">When a patient messages ${HTB_NUMBER_LABEL}, a WhatsApp alert goes to these numbers with the patient's name, their message and a link that opens the chat here. Each alert costs about ₹0.15 (Meta utility message).</p>
+    <div class="field"><label>Your WhatsApp number(s)</label><input id="htbAlNums" placeholder="e.g. 98XXXXXXXX, 97XXXXXXXX" value="${escapeAttr((c.numbers||[]).map(n=>n.replace(/^91(?=\d{10}$)/,"")).join(", "))}"></div>
+    <p style="margin-top:-8px;">Up to 5 numbers, separated by commas. Use a phone you carry — not ${HTB_NUMBER_LABEL} or the clinic API number.</p>
+    <div class="field"><label>Alert again after the patient has been quiet for</label>
+      <select id="htbAlGap">${[[0.5,"30 minutes"],[1,"1 hour"],[3,"3 hours"],[6,"6 hours"],[12,"12 hours"],[24,"24 hours"]].map(([v,l])=>`<option value="${v}" ${Number(c.gapHours)===v?"selected":""}>${l}</option>`).join("")}</select></div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;margin:0 2px 14px;"><input type="checkbox" id="htbAlOn" ${c.on!==false?"checked":""}> Alerts on</label>
+    ${c.lastError? `<div class="ais-err" style="margin-bottom:10px;">Last alert failed${c.lastErrorAt? " ("+new Date(c.lastErrorAt).toLocaleString()+")":""}: ${escapeHtml(c.lastError)}</div>` : ""}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-primary" id="htbAlSave" style="flex:1;">Save</button><button class="btn btn-outline" id="htbAlTest" style="flex:1;">Save &amp; send test</button></div>`;
+  const save = async ()=>{
+    const r = await htbApi("alert_save", { numbers: document.getElementById("htbAlNums").value, gapHours: Number(document.getElementById("htbAlGap").value), on: document.getElementById("htbAlOn").checked });
+    if(!(r.numbers||[]).length && document.getElementById("htbAlNums").value.trim()) throw new Error("Please enter 10-digit mobile numbers");
+    return r;
+  };
+  document.getElementById("htbAlSave").onclick = async (e)=>{ const b=e.target; b.disabled=true; try{ const r = await save(); logActivity("Updated HT Buddy chat alerts ("+(r.numbers||[]).length+" number"+((r.numbers||[]).length===1?"":"s")+")"); closeSheet(); showToast("Alerts saved"); }catch(err){ showToast(err.message); b.disabled=false; } };
+  document.getElementById("htbAlTest").onclick = async (e)=>{ const b=e.target; b.disabled=true; b.textContent="Sending…"; try{ await save(); const r = await htbApi("alert_test"); showToast("Test alert sent to "+r.sent+" number"+(r.sent===1?"":"s")+" — check WhatsApp"); closeSheet(); }catch(err){ showToast(err.message); b.disabled=false; b.textContent="Save & send test"; } };
+}
+// The alert's link (htd-pms.vercel.app/?htb=91XXXXXXXXXX) opens that chat.
+function htbDeepLink(){
+  try{
+    const p = new URLSearchParams(location.search).get("htb");
+    if(!p) return;
+    history.replaceState(null, "", location.pathname);
+    if(typeof canAccessModule==="function" && !canAccessModule("htbuddy")) return;
+    htbActive = String(p).replace(/\D/g,"");
+    goTo("htbuddy");
+  }catch(e){}
 }
 async function htbLoadThreads(){
   try{ const j = await htbApi("threads"); htbThreads = j.threads||[]; htbDrawThreads(); htbUpdateBadge(); }
@@ -41280,6 +41320,7 @@ setupLogin(async function boot(){
     await refreshMedicinePresetsDatalist();
     await refreshRxFieldDatalists();
     goTo("home");
+    htbDeepLink();
     startAutoReminderWatch();
     startConsentSubmissionWatch();
 
