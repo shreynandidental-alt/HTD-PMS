@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Your Treatment Plan — Healing Touch Dental</title><meta name="robots" content="noindex"><meta name="theme-color" content="#0B0C0E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--g:#34C59A;--g2:#1E9E78;--g3:#12704F;--ink:#111315;--grey:#6B7280;--line:#E5E7EB;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);background:#F3F4F3;-webkit-font-smoothing:antialiased;}
+.top{position:relative;overflow:hidden;color:#fff;padding:22px 18px 70px;background:radial-gradient(420px 240px at 100% 0%,rgba(156,163,175,.35),transparent 65%),radial-gradient(400px 260px at 0% 110%,rgba(52,197,154,.45),transparent 65%),linear-gradient(130deg,#08090A,#15181B 60%,#0F1F19);}
+.top::after{content:"";position:absolute;width:300px;height:300px;right:-110px;top:-140px;border-radius:50%;background:radial-gradient(circle,rgba(52,197,154,.35),transparent 65%);animation:fl 8s ease-in-out infinite;}
+@keyframes fl{50%{transform:translate(-30px,20px) scale(1.1);}}
+.wrap{max-width:720px;margin:0 auto;position:relative;z-index:1;}
+.brand{display:flex;align-items:center;gap:10px;font-size:13px;color:#D1D5DB;}
+.brand img{width:42px;height:42px;border-radius:10px;background:#fff;object-fit:contain;padding:3px;}
+.brand b{display:block;color:#fff;font-size:14.5px;}
+.kick{margin-top:26px;font-size:11px;font-weight:800;letter-spacing:2px;color:var(--g);}
+h1{margin:6px 0 6px;font-size:30px;line-height:1.15;letter-spacing:-.6px;}
+.sub{color:#D1D5DB;font-size:14px;line-height:1.5;margin:0;}
+main{max-width:720px;margin:-50px auto 0;padding:0 14px 40px;position:relative;z-index:2;}
+.card{background:#fff;border-radius:22px;padding:18px;margin-bottom:14px;box-shadow:0 1px 2px rgba(17,19,21,.05),0 14px 34px -18px rgba(17,19,21,.35);animation:in .5s cubic-bezier(.16,1,.3,1) both;}
+@keyframes in{from{opacity:0;transform:translateY(12px);}}
+.h{font-size:12px;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;color:var(--g2);margin:0 0 10px;}
+.xray{position:relative;border-radius:16px;overflow:hidden;background:#000;cursor:zoom-in;}
+.xray img{width:100%;display:block;max-height:420px;object-fit:contain;}
+.xray .scan{position:absolute;left:0;right:0;top:0;height:35%;background:linear-gradient(180deg,transparent,rgba(52,197,154,.35),transparent);animation:sc 3.2s linear infinite;}
+@keyframes sc{from{transform:translateY(-100%);}to{transform:translateY(300%);}}
+.xray small{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.6);color:#fff;font-size:11.5px;padding:4px 9px;border-radius:999px;}
+.procs{display:grid;grid-template-columns:1fr;gap:12px;}
+@media(min-width:560px){.procs{grid-template-columns:1fr 1fr;}}
+.proc{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:18px;padding:12px;}
+.proc svg{width:86px;height:86px;flex-shrink:0;border-radius:16px;background:radial-gradient(circle at 50% 40%,#1F2A25,#0B0C0E);}
+.proc b{display:block;font-size:15px;} .proc span{font-size:12.5px;color:var(--grey);}
+.expl{font-size:15px;line-height:1.7;white-space:pre-wrap;color:#1F2328;}
+.money{display:flex;justify-content:space-between;align-items:baseline;gap:10px;border-bottom:1px dashed var(--line);padding:8px 0;font-size:14px;}
+.money b{font-size:15px;} .total b{font-size:26px;font-weight:800;color:var(--g3);}
+.emi{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:12px;}
+.emi label{border:1.5px solid var(--line);border-radius:16px;padding:12px;text-align:center;cursor:pointer;transition:.15s;}
+.emi input{display:none;}
+.emi label.on{border-color:var(--g);box-shadow:0 0 0 4px rgba(52,197,154,.18);background:#F1FBF7;}
+.emi b{display:block;font-size:19px;color:var(--ink);} .emi span{font-size:11.5px;color:var(--grey);}
+.fine{font-size:11.5px;color:var(--grey);margin-top:8px;line-height:1.5;}
+.accept{display:block;width:100%;border:none;cursor:pointer;margin-top:14px;padding:16px;border-radius:16px;font-size:16.5px;font-weight:800;color:#fff;font-family:inherit;background:linear-gradient(135deg,var(--g3),var(--g2) 50%,var(--g));box-shadow:0 16px 34px -12px rgba(30,158,120,.8);}
+.accept:disabled{opacity:.6;}
+.btns{display:flex;gap:8px;margin-top:10px;}
+.btns a{flex:1;text-align:center;text-decoration:none;font-weight:700;font-size:14px;color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:12px;background:#fff;}
+.done{text-align:center;padding:26px 18px;}
+.done .tick{width:74px;height:74px;margin:0 auto 10px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:38px;color:#fff;background:linear-gradient(135deg,var(--g3),var(--g));box-shadow:0 0 0 0 rgba(52,197,154,.6);animation:pu 1.8s infinite;}
+@keyframes pu{70%{box-shadow:0 0 0 18px rgba(52,197,154,0);}100%{box-shadow:0 0 0 0 rgba(52,197,154,0);}}
+.modal{position:fixed;inset:0;top:0;left:0;right:0;bottom:0;background:rgba(8,9,10,.55);display:none;align-items:flex-end;justify-content:center;z-index:10;}
+.modal.on{display:flex;}
+.sheet{background:#fff;width:100%;max-width:480px;border-radius:24px 24px 0 0;padding:20px;animation:in .3s both;}
+.sheet input{width:100%;padding:13px;border-radius:12px;border:1px solid var(--line);font-size:16px;font-family:inherit;margin:10px 0;}
+.msg{padding:40px 20px;text-align:center;color:var(--grey);}
+.foot{text-align:center;font-size:12px;color:var(--grey);padding:10px 0 30px;}
+.confetti{position:fixed;top:-10px;width:9px;height:14px;z-index:20;animation:cf 2.6s ease-in forwards;}
+@keyframes cf{to{transform:translateY(110vh) rotate(720deg);opacity:.3;}}
+/* procedure animations */
+.a-fill{animation:af 3.6s ease-in-out infinite;} @keyframes af{0%,25%{fill:#3B2A1A;}55%,100%{fill:#F4EFE4;}}
+.a-canal{stroke-dasharray:60;stroke-dashoffset:60;animation:ac 3.6s ease-in-out infinite;} @keyframes ac{0%,20%{stroke-dashoffset:60;}60%,100%{stroke-dashoffset:0;}}
+.a-cap{animation:acp 3.6s cubic-bezier(.3,1.4,.5,1) infinite;} @keyframes acp{0%,30%{transform:translateY(-34px);opacity:0;}60%,100%{transform:none;opacity:1;}}
+.a-screw{animation:as 3.6s ease-in-out infinite;} @keyframes as{0%,10%{transform:translateY(-30px);opacity:0;}45%,100%{transform:none;opacity:1;}}
+.a-crown{animation:acr 3.6s cubic-bezier(.3,1.4,.5,1) infinite;} @keyframes acr{0%,50%{transform:translateY(-30px);opacity:0;}80%,100%{transform:none;opacity:1;}}
+.a-out{animation:ao 3.6s ease-in infinite;} @keyframes ao{0%,25%{transform:none;opacity:1;}70%,100%{transform:translateY(-40px) rotate(-12deg);opacity:0;}}
+.a-dots circle{animation:ad 3.6s ease-in-out infinite;} @keyframes ad{0%,25%{opacity:1;}60%,100%{opacity:0;}}
+.a-spark{animation:sp 3.6s ease-in-out infinite;transform-origin:center;} @keyframes sp{0%,50%{opacity:0;transform:scale(.4);}70%{opacity:1;transform:scale(1.1);}100%{opacity:0;transform:scale(.6);}}
+.a-shift{animation:ash 3.6s ease-in-out infinite;} @keyframes ash{0%,20%{transform:translate(6px,4px) rotate(10deg);}65%,100%{transform:none;}}
+.a-tray{animation:at 3.6s ease-in-out infinite;} @keyframes at{0%,55%{opacity:0;transform:translateY(-10px);}80%,100%{opacity:.9;transform:none;}}
+.a-white{animation:aw 3.6s ease-in-out infinite;} @keyframes aw{0%,25%{fill:#E9D89A;}65%,100%{fill:#FFFFFF;}}
+</style></head>
+<body>
+<div class="top"><div class="wrap" id="top"></div></div>
+<main id="app"><div class="card msg">Loading your treatment plan…</div></main>
+<div class="modal" id="modal"><div class="sheet"><b style="font-size:18px">Accept your treatment plan</b><div class="fine" style="font-size:13px">The clinic will call you to book your first visit. You can still ask questions before treatment starts.</div>
+<input id="nm" placeholder="Your full name" autocomplete="name"><button class="accept" id="go" style="margin-top:4px">Confirm & accept</button><div class="btns"><a href="#" id="cancel">Not now</a></div></div></div>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
+import { getFirestore, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+const db = getFirestore(initializeApp({ apiKey:"AIzaSyAGoza4ETqjMJug-7royY0pZfpzBgNAPFU", authDomain:"htd-pms.firebaseapp.com", projectId:"htd-pms", storageBucket:"htd-pms.firebasestorage.app", messagingSenderId:"500213236550", appId:"1:500213236550:web:86b6e6c0fb4defa38d1b47" }));
+const esc = v => String(v==null?"":v).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const app = document.getElementById("app"), top = document.getElementById("top");
+const t = new URLSearchParams(location.search).get("t");
+const fail = m => app.innerHTML = `<div class="card msg">${m}</div>`;
+const post = (body) => fetch("/api/consent", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(Object.assign({kind:"plan_event", t}, body)) }).then(r=>r.json().catch(()=>({})).then(j=>({ok:r.ok, j})));
+const ART = {
+  rct: `<svg viewBox="0 0 86 86"><path d="M28 20c4-6 26-6 30 0 4 6 2 16-1 22l-3 26c-1 5-6 5-7 0l-2-14-2 14c-1 5-6 5-7 0l-3-26c-3-6-5-16-5-22z" fill="#F4EFE4"/><path class="a-canal" d="M39 34v26M47 34v26" stroke="#F2A93B" stroke-width="3" stroke-linecap="round" fill="none"/><circle cx="43" cy="30" r="5" fill="#3B2A1A" class="a-fill"/></svg>`,
+  implant: `<svg viewBox="0 0 86 86"><rect x="10" y="50" width="66" height="26" rx="6" fill="#E58A97" opacity=".85"/><g class="a-screw"><rect x="37" y="40" width="12" height="32" rx="3" fill="#9AA4AB"/><path d="M37 46h12M37 52h12M37 58h12M37 64h12" stroke="#6B7280" stroke-width="2"/></g><path class="a-crown" d="M30 22c4-5 22-5 26 0 3 5 2 12-1 18H31c-3-6-4-13-1-18z" fill="#FFFFFF"/></svg>`,
+  crown: `<svg viewBox="0 0 86 86"><path d="M30 42h26l-3 26c-1 5-6 5-7 0l-3-12-3 12c-1 5-6 5-7 0z" fill="#F4EFE4"/><rect x="33" y="34" width="20" height="12" rx="4" fill="#E9DCC5"/><path class="a-cap" d="M27 24c5-6 27-6 32 0 3 6 2 14-2 22H29c-4-8-5-16-2-22z" fill="#F7E7B4"/></svg>`,
+  filling: `<svg viewBox="0 0 86 86"><path d="M26 22c5-7 29-7 34 0 4 7 2 17-1 24l-3 22c-1 5-6 5-7 0l-3-14-3 14c-1 5-6 5-7 0l-3-22c-3-7-5-17-1-24z" fill="#F4EFE4"/><ellipse class="a-fill" cx="43" cy="30" rx="9" ry="6" fill="#3B2A1A"/><g class="a-spark"><path d="M60 16l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#5FD9B2"/></g></svg>`,
+  extraction: `<svg viewBox="0 0 86 86"><rect x="10" y="52" width="66" height="24" rx="6" fill="#E58A97" opacity=".85"/><g class="a-out"><path d="M30 20c4-6 22-6 26 0 3 6 2 14-1 20l-3 22c-1 4-5 4-6 0l-3-12-3 12c-1 4-5 4-6 0l-3-22c-3-6-4-14-1-20z" fill="#F4EFE4"/></g><path d="M34 60c6 4 12 4 18 0" stroke="#B4453A" stroke-width="3" fill="none" stroke-linecap="round"/></svg>`,
+  scaling: `<svg viewBox="0 0 86 86"><path d="M18 26c3-5 15-5 18 0 2 5 1 12-1 16l-2 20c-1 4-4 4-5 0l-2-10-2 10c-1 4-4 4-5 0l-2-20c-2-4-3-11 1-16zM50 26c3-5 15-5 18 0 2 5 1 12-1 16l-2 20c-1 4-4 4-5 0l-2-10-2 10c-1 4-4 4-5 0l-2-20c-2-4-3-11 1-16z" fill="#F4EFE4"/><g class="a-dots" fill="#C9A15A"><circle cx="22" cy="44" r="2.5"/><circle cx="30" cy="47" r="2"/><circle cx="55" cy="45" r="2.5"/><circle cx="63" cy="43" r="2"/><circle cx="43" cy="50" r="2"/></g><g class="a-spark"><path d="M43 12l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#5FD9B2"/></g></svg>`,
+  aligner: `<svg viewBox="0 0 86 86"><g fill="#F4EFE4"><rect x="12" y="30" width="14" height="24" rx="6"/><rect x="28" y="30" width="14" height="24" rx="6" class="a-shift" style="transform-origin:35px 42px"/><rect x="44" y="30" width="14" height="24" rx="6"/><rect x="60" y="30" width="14" height="24" rx="6"/></g><rect class="a-tray" x="9" y="27" width="68" height="30" rx="9" fill="none" stroke="#9EE6CF" stroke-width="2.5"/></svg>`,
+  whitening: `<svg viewBox="0 0 86 86"><path class="a-white" d="M26 22c5-7 29-7 34 0 4 7 2 17-1 24l-3 22c-1 5-6 5-7 0l-3-14-3 14c-1 5-6 5-7 0l-3-22c-3-7-5-17-1-24z" fill="#E9D89A"/><g class="a-spark"><path d="M62 18l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#fff"/></g></svg>`,
+  general: `<svg viewBox="0 0 86 86"><path d="M26 22c5-7 29-7 34 0 4 7 2 17-1 24l-3 22c-1 5-6 5-7 0l-3-14-3 14c-1 5-6 5-7 0l-3-22c-3-7-5-17-1-24z" fill="#F4EFE4"/><g class="a-spark"><path d="M60 16l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#5FD9B2"/></g></svg>`
+};
+const NOTE = { rct:"Cleans the infection inside the tooth and seals it — saves your natural tooth.", implant:"A titanium root placed in the bone, topped with a natural-looking crown.", crown:"A custom cap that protects and restores a weak or broken tooth.", filling:"Removes decay and fills the tooth with a tooth-coloured material.", extraction:"Gentle removal of a tooth that can't be saved.", scaling:"Deep cleaning that removes tartar and keeps gums healthy.", aligner:"Clear trays that move your teeth into place step by step.", whitening:"Professional whitening for a brighter smile.", general:"A treatment your dentist recommended for you." };
+(async ()=>{
+  if(!t) return fail("This link is incomplete.");
+  let d;
+  try{ const s = await getDoc(doc(db, "publicTreatmentPlans", t)); if(!s.exists()) return fail("This link has expired or is no longer available. Please contact the clinic."); d = s.data(); }
+  catch(e){ return fail("Couldn't load this page. Please check your connection and try again."); }
+  const n = d.neo || {};
+  const money = v => (d.currency||"₹") + Math.round(Number(v)||0).toLocaleString("en-IN");
+  const first = n.firstName || String(d.patientName||"").replace(/^(Mr|Ms|Mrs)\.?\s+/,"").split(" ")[0] || "there";
+  top.innerHTML = `<div class="brand">${d.clinicLogo? `<img src="${d.clinicLogo}" alt="">`:""}<div><b>${esc(d.clinicName)}</b>${esc(d.clinicAddress||"")}</div></div>
+    <div class="kick">✦ YOUR PERSONAL SMILE PLAN</div><h1>Hi ${esc(first)}, here's your plan</h1><p class="sub">${d.doctor? "Prepared by Dr. "+esc(String(d.doctor).replace(/^Dr\.?\s*/i,""))+" · ":""}${new Date(d.planDate||Date.now()).toLocaleDateString("en-IN",{day:"numeric",month:"long",year:"numeric"})}</p>`;
+  post({event:"view"}).catch(()=>{});
+  const procs = (n.procedures && n.procedures.length) ? n.procedures : (d.items||[]).filter(i=>String(i.status||"")!=="Completed").map(i=>({tooth:i.tooth, treatment:i.treatment, kind:"general"}));
+  const emi = (n.emi||[]).filter(m=>m>=2);
+  const total = Number(d.total)||0;
+  const phone = String(d.clinicPhone||"").replace(/[^\d+]/g,"");
+  let html = "";
+  if(n.xray) html += `<div class="card"><div class="h">Your X-ray</div><div class="xray" id="xr"><img src="${n.xray}" alt="Your X-ray"><div class="scan"></div>${n.xrayLabel? `<small>${esc(n.xrayLabel)}</small>`:""}</div><div class="fine">Tap to zoom. Your dentist will show you exactly what they found.</div></div>`;
+  html += `<div class="card"><div class="h">Your treatment journey</div><div class="procs">${procs.map(p=>`<div class="proc">${ART[p.kind]||ART.general}<div><b>${esc(p.treatment)}</b>${p.tooth? `<span>Tooth ${esc(p.tooth)}</span><br>`:""}<span>${esc(NOTE[p.kind]||NOTE.general)}</span></div></div>`).join("")}</div></div>`;
+  if(n.text) html += `<div class="card"><div class="h">What this means for you</div><div class="expl">${esc(n.text)}</div></div>`;
+  html += `<div class="card"><div class="h">Cost</div>
+    ${(d.discount||0)>0? `<div class="money"><span>Treatment cost</span><b>${money(d.gross)}</b></div><div class="money"><span>Discount</span><b style="color:var(--g2)">− ${money(d.discount)}</b></div>`:""}
+    <div class="money total"><span>Total</span><b>${money(total)}</b></div>
+    ${emi.length && total>0? `<div class="h" style="margin-top:16px">Pay in easy monthly instalments</div><div class="emi" id="emi"><label class="on"><input type="radio" name="o" value="Full payment" checked><b>${money(total)}</b><span>pay as you go</span></label>${emi.map(m=>`<label><input type="radio" name="o" value="${m}-month EMI"><b>${money(Math.ceil(total/m))}</b><span>/ month · ${m} months</span></label>`).join("")}</div><div class="fine">EMI amounts are approximate and subject to approval by the finance partner; the clinic will confirm the exact terms.</div>`:""}
+    <div class="fine">This is an estimate; the final cost may vary with the clinical findings during treatment.</div>
+    <div id="acc"></div>
+    <div class="btns">${phone? `<a href="tel:${esc(phone)}">📞 Call clinic</a><a href="https://wa.me/917827913595?text=${encodeURIComponent("Hi, I have a question about my treatment plan.")}">💬 WhatsApp</a>`:""}<a href="/plan.html?t=${encodeURIComponent(t)}">⬇ PDF</a></div></div>`;
+  app.innerHTML = html;
+  app.querySelectorAll(".card").forEach((c,i)=> c.style.animationDelay = (i*80)+"ms");
+  const xr = document.getElementById("xr"); if(xr) xr.onclick = ()=> window.open(n.xray, "_blank");
+  app.querySelectorAll("#emi label").forEach(l=> l.onclick = ()=>{ app.querySelectorAll("#emi label").forEach(x=>x.classList.remove("on")); l.classList.add("on"); l.querySelector("input").checked = true; });
+  const acc = document.getElementById("acc");
+  const showDone = (when, opt)=>{ acc.innerHTML = `<div class="done"><div class="tick">✓</div><b style="font-size:18px">Plan accepted${when? " on "+new Date(when).toLocaleDateString("en-IN",{day:"numeric",month:"short"}):""}</b><div class="fine" style="font-size:13.5px">${opt? esc(opt)+" · ":""}Thank you, ${esc(first)}! The clinic will call you shortly to book your first visit.</div></div>`; };
+  if(d.neoAcceptedAt) showDone(d.neoAcceptedAt, d.neoAcceptedOption);
+  else {
+    acc.innerHTML = `<button class="accept" id="acceptBtn">✓ Accept treatment</button>`;
+    const modal = document.getElementById("modal"), nm = document.getElementById("nm");
+    document.getElementById("acceptBtn").onclick = ()=>{ nm.value = String(d.patientName||"").replace(/^(Mr|Ms|Mrs)\.?\s+/,""); modal.classList.add("on"); };
+    document.getElementById("cancel").onclick = (e)=>{ e.preventDefault(); modal.classList.remove("on"); };
+    document.getElementById("go").onclick = async (e)=>{
+      const name = nm.value.trim(); if(name.length<2){ nm.focus(); return; }
+      const opt = (app.querySelector('#emi input:checked')||{}).value || "";
+      e.target.disabled = true; e.target.textContent = "Accepting…";
+      const r = await post({ event:"accept", name, option: opt }).catch(()=>({ok:false,j:{}}));
+      if(r.ok){ modal.classList.remove("on"); showDone(r.j.acceptedAt, opt); confetti(); }
+      else { e.target.disabled = false; e.target.textContent = "Confirm & accept"; alert((r.j&&r.j.error)||"Couldn't accept right now — please call the clinic."); }
+    };
+  }
+  document.title = "Your Treatment Plan — " + (d.patientName||"");
+})();
+function confetti(){ const c = ["#34C59A","#1E9E78","#F7E7B4","#fff","#9CA3AF"]; for(let i=0;i<70;i++){ const e = document.createElement("i"); e.className="confetti"; e.style.left = Math.random()*100+"vw"; e.style.background = c[i%c.length]; e.style.animationDelay = Math.random()*.6+"s"; e.style.borderRadius = i%3? "2px":"50%"; document.body.appendChild(e); setTimeout(()=>e.remove(), 3500); } }
+</script>
+<div class="foot">Healing Touch Dental · Gurgaon since 2012</div>
+</body></html>
