@@ -7,6 +7,8 @@
 //                              and which apps receive 7827913595's webhooks
 //   action "subscribe"         connects the HTD PMS Messaging app to
 //                              7827913595's account (HT Buddy inbox)
+//   action "create_briefing_template"  submits "daily_briefing" (Neo AI
+//                              morning briefing) for Meta's approval
 //   action "migrate_templates" copies every approved template from the old
 //                              account into the new one, using Meta's
 //                              Migrate Message Templates API. Originals stay.
@@ -110,6 +112,16 @@ export default async function handler(req, res) {
     if (action === "migrate_templates") {
       const r = await graph(`${DEST_WABA}/migrate_message_templates`, { method: "POST", body: { source_waba_id: SOURCE_WABA, page_number: 0 } });
       return res.status(r.ok ? 200 : 400).json({ ok: r.ok, result: r.data });
+    }
+    if (action === "create_briefing_template") {
+      // Neo AI morning briefing template on 7827913595's account.
+      const r = await graph(`${DEST_WABA}/message_templates`, { method: "POST", body: {
+        name: "daily_briefing", language: "en", category: "UTILITY",
+        components: [{ type: "BODY",
+          text: "Good morning! Your Healing Touch Dental daily briefing for {{1}}: {{2}} Open the PMS for details: {{3}}",
+          example: { body_text: [["Wed, 16 Dec", "12 appointments today, first at 10:30 AM. 2 lab cases due. Yesterday's receipts Rs 48,500 from 9 payments.", "https://htd-pms.vercel.app/?neo=briefing"]] } }] } });
+      const st = await graph(`${DEST_WABA}/message_templates?name=daily_briefing&fields=name,status,category`);
+      return res.status(r.ok ? 200 : 400).json({ ok: r.ok, result: r.data, status: st.data && st.data.data });
     }
     return res.status(400).json({ error: "Unknown action" });
   } catch (e) {

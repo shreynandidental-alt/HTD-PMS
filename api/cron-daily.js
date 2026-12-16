@@ -422,6 +422,29 @@ export default async function handler(req, res) {
     summary.errors.push("Birthdays/6-month follow-ups crashed: " + err.message);
   }
 
+  // ---------- Neo AI morning briefing to the doctors' WhatsApp ----------
+  try {
+    const { buildBriefing, sendBriefing, getBriefingConfig } = await import("./_lib/htbuddy.js");
+    const bc = await getBriefingConfig();
+    if (bc.on) {
+      const ref = db.collection("htbConfig").doc("briefing");
+      const done = await db.runTransaction(async (tx) => {
+        const cur = (await tx.get(ref)).data() || {};
+        if (cur.lastCronDate === todayKey) return true;
+        tx.set(ref, { lastCronDate: todayKey }, { merge: true });
+        return false;
+      });
+      if (!done) {
+        const brief = await buildBriefing(db);
+        const r = await sendBriefing(brief, (to, templateName, bodyValues) => sendWhatsAppTemplate({ phoneNumber: to, templateName, bodyValues }));
+        summary.morningBriefing = { sent: r.sent, error: r.error || null };
+        await ref.set({ lastSentAt: new Date().toISOString() }, { merge: true });
+      }
+    }
+  } catch (err) {
+    summary.errors.push("Morning briefing: " + err.message);
+  }
+
   summary.errors = summary.errors.slice(0, 30);
   console.log("[cron-daily] DONE " + JSON.stringify(summary));
   await logRun({ status: "done", finishedAt: new Date().toISOString(), summary });

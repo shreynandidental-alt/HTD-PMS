@@ -32,6 +32,7 @@ export default async function handler(req, res) {
     if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+    if (body.kind === "plan_event") return planEvent(body, req, res);
     const t = String(body.t || "");
     const signerName = String(body.signerName || "").trim().slice(0, 120);
     const sig = String(body.signatureDataUrl || "");
@@ -58,4 +59,39 @@ export default async function handler(req, res) {
     const quota = /RESOURCE_EXHAUSTED|quota/i.test(String(err && err.message));
     return res.status(500).json({ error: quota ? "The clinic's system is busy right now. Please try again in a little while." : "Something went wrong. Please try again." });
   }
+}
+
+
+// Neo AI treatment explainer (explain.html): records that the patient opened
+// their plan page, and when they tap "Accept treatment". Only fields on the
+// plan's own public snapshot (publicTreatmentPlans/<token>) are touched, and
+// only if that plan link exists. The doctor gets a WhatsApp alert on accept.
+async function planEvent(body, req, res) {
+  const t = String(body.t || "");
+  if (!TOKEN_RE.test(t)) return res.status(400).json({ error: "This link isn't valid." });
+  const ev = String(body.event || "");
+  if (ev !== "view" && ev !== "accept") return res.status(400).json({ error: "Unknown event" });
+  const fsMod = await import("firebase-admin/firestore");
+  const ref = (await db()).collection("publicTreatmentPlans").doc(t);
+  const snap = await ref.get();
+  if (!snap.exists) return res.status(404).json({ error: "This plan is no longer available." });
+  const d = snap.data() || {};
+  const now = new Date().toISOString();
+  if (ev === "view") {
+    await ref.set({ neoViews: fsMod.FieldValue.increment(1), neoLastViewedAt: now, ...(d.neoFirstViewedAt ? {} : { neoFirstViewedAt: now }) }, { merge: true });
+    return res.status(200).json({ success: true });
+  }
+  if (d.neoAcceptedAt) return res.status(200).json({ success: true, already: true, acceptedAt: d.neoAcceptedAt });
+  const name = String(body.name || "").trim().slice(0, 120);
+  if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
+  const option = String(body.option || "").slice(0, 80);
+  await ref.set({ neoAcceptedAt: now, neoAcceptedName: name, neoAcceptedOption: option }, { merge: true });
+  try {
+    const { alertAllStaff } = await import("./_lib/htbuddy.js");
+    const money = (n) => "Rs " + Math.round(Number(n) || 0).toLocaleString("en-IN");
+    await alertAllStaff((d.patientName || "A patient") + " accepted their treatment plan",
+      "Total " + money(d.total) + (option ? " - chose " + option : "") + ". Confirmed by " + name + ". Please call to book the first visit.",
+      "https://htd-pms.vercel.app/?neo=explainer");
+  } catch (e) { console.error("[plan accept alert]", e.message); }
+  return res.status(200).json({ success: true, acceptedAt: now });
 }

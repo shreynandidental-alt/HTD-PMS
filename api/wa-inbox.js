@@ -11,7 +11,7 @@
 //   alert_get / alert_save {numbers[], on, gapHours} / alert_test
 //                                   WhatsApp alerts to the doctor for new chats
 
-import { HTB_PHONE_ID, HTB_WABA_ID, db, graph, normPhone, saveMessage, verifyStaff, getAlertConfig, sendStaffAlert } from "./_lib/htbuddy.js";
+import { HTB_PHONE_ID, HTB_WABA_ID, db, graph, normPhone, saveMessage, verifyStaff, getAlertConfig, sendStaffAlert, buildBriefing, getBriefingConfig, sendBriefing, graphTemplateSend } from "./_lib/htbuddy.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -127,6 +127,23 @@ export default async function handler(req, res) {
         const ids = [];
         for (const n of c.numbers) ids.push(await sendStaffAlert(n, "Test alert", "This is how HT Buddy will tell you about new patient chats.", c.numbers[0], c.template));
         return res.json({ ok: true, sent: ids.length });
+      }
+      case "briefing_get": {
+        const c = await getBriefingConfig();
+        const b = await buildBriefing(fs);
+        return res.json({ on: c.on, template: c.template, lastSentAt: c.raw.lastSentAt || "", preview: b });
+      }
+      case "briefing_save": {
+        await fs.collection("htbConfig").doc("briefing").set({ on: b.on !== false, updatedBy: who.email, updatedAt: new Date().toISOString() }, { merge: true });
+        return res.json({ ok: true });
+      }
+      case "briefing_send": {
+        const brief = await buildBriefing(fs);
+        if (b.text) brief.text = String(b.text).slice(0, 900);
+        const r = await sendBriefing(brief, graphTemplateSend);
+        if (!r.sent) throw Object.assign(new Error(r.error || "Couldn't send the briefing"), { status: 400 });
+        await fs.collection("htbConfig").doc("briefing").set({ lastSentAt: new Date().toISOString() }, { merge: true });
+        return res.json({ ok: true, sent: r.sent });
       }
       case "status": {
         const snap = await fs.collection("waThreads").orderBy("lastAt", "desc").limit(30).get();

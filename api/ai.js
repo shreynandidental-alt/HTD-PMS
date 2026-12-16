@@ -41,7 +41,9 @@ const cfToken = () => String(process.env.CF_AI_TOKEN || "").trim().replace(/^["'
 const cfReady = () => !!(cfToken() && CF_ACCOUNT);
 const claudeReady = () => !!process.env.ANTHROPIC_API_KEY;
 // Tasks where accuracy matters most go to Claude in "mix" mode.
-const CLINICAL_TASKS = new Set(["clinical_notes", "patient_summary", "rx_check", "exam_diagnosis", "chart_voice"]);
+const CLINICAL_TASKS = new Set(["clinical_notes", "patient_summary", "rx_check", "exam_diagnosis", "chart_voice", "neo_scribe", "neo_xray"]);
+// Vision model for the Neo AI X-ray second look (Cloudflare Workers AI).
+const CF_VISION_MODEL = (process.env.CF_VISION_MODEL || "@cf/meta/llama-3.2-11b-vision-instruct").trim();
 
 function pickProvider(requested, task) {
   const cf = cfReady(), cl = claudeReady();
@@ -332,6 +334,103 @@ Shape: {"intent":"booking|reschedule|cancel|pricing|emergency|report_or_records|
 };
 Object.assign(TASKS, SKILL_TASKS);
 
+// ---------------- Neo AI (AI command center) ----------------
+const NEO_TASKS = {
+  neo_command: {
+    max: 700,
+    system: `You are "HT", the voice/command assistant inside the practice management software of ${CLINIC}.
+Turn the staff member's command (typed or spoken, Indian English, may mix Hindi; speech-to-text may mishear words) into ONE intent.
+Intents:
+- "book": book an appointment. Fill patient (name or mobile as said), date (YYYY-MM-DD, resolve "today", "tomorrow", "Friday", "next Monday" from the given today), time (24h HH:MM; "5 pm" = 17:00; "evening" = 17:00, "morning" = 11:00 if no exact time), doctor (match one of the given doctor names, else ""), treatment (e.g. "Root Canal Treatment" for RCT, "Scaling", "Implant", "Consultation"), durationMinutes (default 30, RCT/implant 60).
+- "open_patient": open a patient's profile. patient = name or mobile.
+- "dues": list patients who owe money. minAmount = number in rupees (0 if not said).
+- "schedule": show appointments for a date (date) and optionally doctor.
+- "navigate": open a section. page = one of the given page keys.
+- "feature": open a Neo AI tool. feature = one of: radar, scribe, explainer, noshow, mission, briefing, inventory, timeline, xray.
+- "remind": send a WhatsApp reminder/message to a patient. patient, message (short, polite, English).
+- "ask": any question about clinic numbers/performance (revenue, collections, doctors, treatments). question = the question.
+- "unknown": anything else; put a short helpful reply in "say".
+Always also write "say": one short sentence confirming what you will do (e.g. "Booking Nupur Thakur on Fri 18 Dec at 5:00 PM for Root Canal Treatment with Dr. Pradeep Sharma.").
+${JSON_ONLY}
+Shape: {"intent":"","patient":"","date":"","time":"","doctor":"","treatment":"","durationMinutes":30,"minAmount":0,"page":"","feature":"","message":"","question":"","say":""}`,
+    user: (i) => `Today: ${i.today || ""} (${i.weekday || ""}), time now ${i.now || ""}\nDoctors: ${JSON.stringify(i.doctors || [])}\nPage keys: ${JSON.stringify(i.pages || [])}\n\nCommand: ${i.text || ""}`
+  },
+  neo_scribe: {
+    max: 2200,
+    system: `You are an ambient clinical scribe for dentists at ${CLINIC}. You get the speech-to-text transcript of a chairside consultation (dentist and patient talking; Indian English, may mix Hindi; speaker labels are missing and words may be misheard).
+Write the case record.
+Rules:
+- Use only what was actually said. Never invent findings, tests, diagnoses or drugs. If unsure, leave the field empty.
+- FDI two-digit tooth numbers ("lower left first molar" = 36; "three six" = 36). Standard dental terminology.
+- chiefComplaint in the patient's words, short. observations = clinical findings the dentist stated. diagnosis only if the dentist said or clearly implied it.
+- rx: only medicines the dentist actually prescribed, with dose/frequency/days if said.
+- planItems: treatments the dentist proposed, one per tooth/procedure.
+- patientSummary: 2-3 plain sentences the patient could read.
+${JSON_ONLY}
+Shape: {"chiefComplaint":"","observations":"","diagnosis":"","investigations":"","treatmentAdvised":"","notes":"","rx":[{"drug":"","dose":"","frequency":"","days":""}],"planItems":[{"tooth":"","treatment":""}],"patientSummary":""}`,
+    user: (i) => `Patient: ${JSON.stringify(i.patient || {})}\nDoctor: ${i.doctor || ""}\n\nTranscript:\n${i.transcript || ""}`
+  },
+  neo_briefing: {
+    max: 600,
+    system: `You write the 9 AM morning briefing for the doctors of ${CLINIC}. From the numbers given, write a crisp spoken-style briefing of about 60-90 words (it will be read aloud), friendly and energetic, most important first: today's patients and first appointment, VIPs, who may not show up, money to collect, lab cases due, birthdays, yesterday's revenue. Use the numbers exactly as given; never invent any. Write amounts like "₹48,500". End with one short motivating line.
+${JSON_ONLY}
+Shape: {"text":""}`,
+    user: (i) => `Data: ${JSON.stringify(i.data || {})}`
+  },
+  neo_xray: {
+    max: 1200,
+    vision: true,
+    system: `You are an assistant giving a dentist a "second look" at a dental radiograph from ${CLINIC}. The dentist makes every diagnosis; you only point out areas worth a closer look.
+Rules:
+- Describe only what is visible. If the image is unclear, low contrast or not a dental radiograph, say so.
+- Possible things to note: radiolucencies that may suggest caries (say where: mesial/distal/occlusal, crown/root), periapical radiolucency, widened PDL space, bone level / possible bone loss, existing restorations, root canal fillings (length/density), crowns, implants, calculus, impacted or missing teeth.
+- Use cautious language ("possible", "may suggest", "worth checking"). Never state a definite diagnosis. Give confidence low/medium/high honestly; most should be low or medium.
+- Use FDI tooth numbers only if you can reasonably tell; otherwise describe the position (e.g. "lower left posterior").
+${JSON_ONLY}
+Shape: {"imageType":"IOPA|bitewing|OPG|other","quality":"","observations":[{"area":"","finding":"","confidence":"low|medium|high"}],"suggestedChecks":[""],"summary":""}`,
+    user: (i) => `Image category (from the PMS): ${i.category || ""}\nTooth noted: ${i.tooth || ""}\nDentist's notes: ${i.notes || ""}\nLook at the attached radiograph and reply with the JSON.`
+  }
+};
+Object.assign(TASKS, NEO_TASKS);
+
+// Vision: Claude (when chosen and set up) or Cloudflare's Llama 3.2 Vision.
+function splitDataUrl(u) {
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(u || ""));
+  return m ? { mime: m[1], b64: m[2] } : null;
+}
+async function runClaudeVision(def, userText, img) {
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "x-api-key": process.env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+    body: JSON.stringify({ model: MODEL, max_tokens: def.max, system: def.system, messages: [{ role: "user", content: [
+      { type: "image", source: { type: "base64", media_type: img.mime, data: img.b64 } }, { type: "text", text: userText }] }] })
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error((data && data.error && data.error.message) || ("Claude request failed (HTTP " + r.status + ")")), { status: 502 });
+  return (data.content || []).filter(b => b.type === "text").map(b => b.text).join("");
+}
+async function runCloudflareVision(def, userText, img) {
+  const url = "https://api.cloudflare.com/client/v4/accounts/" + CF_ACCOUNT + "/ai/run/" + CF_VISION_MODEL;
+  const headers = { "Authorization": "Bearer " + cfToken(), "content-type": "application/json" };
+  const bytes = Array.from(Buffer.from(img.b64, "base64"));
+  const call = () => fetch(url, { method: "POST", headers, body: JSON.stringify({
+    messages: [{ role: "system", content: def.system }, { role: "user", content: userText }], image: bytes, max_tokens: def.max }) })
+    .then(async r => ({ r, data: await r.json().catch(() => ({})) }));
+  let { r, data } = await call();
+  const errText = () => JSON.stringify(data.errors || data.error || "");
+  if ((!r.ok || data.success === false) && /agree/i.test(errText())) {
+    // One-time licence acceptance Cloudflare asks for before using Llama 3.2 Vision.
+    await fetch(url, { method: "POST", headers, body: JSON.stringify({ prompt: "agree" }) }).catch(() => {});
+    ({ r, data } = await call());
+  }
+  if (!r.ok || data.success === false) {
+    const e = (data.errors && data.errors[0]) || {};
+    throw Object.assign(new Error("Cloudflare vision AI failed: " + (e.message || ("HTTP " + r.status))), { status: 502 });
+  }
+  const res = data.result || {};
+  return typeof res.response === "string" ? res.response : JSON.stringify(res.response || res);
+}
+
 function extractJson(text) {
   const s = String(text || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
   try { return JSON.parse(s); } catch (e) {}
@@ -363,6 +462,22 @@ export default async function handler(req, res) {
   if (!def) return res.status(400).json({ error: "Unknown AI task" });
 
   const userText = def.user(input || {});
+  if (def.vision) {
+    const img = splitDataUrl((input || {}).image);
+    if (!img) return res.status(400).json({ error: "Please choose an X-ray image (JPEG or PNG)." });
+    if (img.b64.length > 3000000) return res.status(413).json({ error: "That image is too large - please try a smaller one." });
+    const wantClaude = claudeReady() && (provider === "claude" || provider === "mix");
+    const useV = wantClaude ? "claude" : (cfReady() ? "cloudflare" : (claudeReady() ? "claude" : null));
+    if (!useV) return res.status(500).json({ error: "No AI provider is set up for images." });
+    try {
+      const text = useV === "claude" ? await runClaudeVision(def, userText, img) : await runCloudflareVision(def, userText, img);
+      const result = extractJson(text) || { summary: String(text || "").trim().slice(0, 2000), observations: [] };
+      return res.status(200).json({ success: true, result, provider: useV, model: useV === "claude" ? MODEL : CF_VISION_MODEL });
+    } catch (err) {
+      console.error("[ai] " + task + " (" + useV + ") failed: " + (err && err.message || err));
+      return res.status((err && err.status) || 500).json({ error: (err && err.message) || "AI request failed" });
+    }
+  }
   if (userText.length > 60000) return res.status(413).json({ error: "Too much data for one AI request" });
 
   const use = pickProvider(String(provider || "auto"), task);
