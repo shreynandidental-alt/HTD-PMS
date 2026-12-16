@@ -653,7 +653,7 @@ NEO.procKind = function(t){
   t = String(t||"").toLowerCase();
   if(/consult|check.?up|examination|x.?ray|iopa|opg|rvg|review|follow.?up|opinion/.test(t) && !/implant|root canal|rct|crown|filling|extract/.test(t)) return "consult";
   if(/implant/.test(t)) return "implant";
-  if(/root canal|rct|endo|pulpect|pulpot/.test(t)) return "rct";
+  if(/root canal|rct|endo|pulpect|pulpot|access opening|bmp|obturation/.test(t)) return "rct";
   if(/crown|bridge|cap|onlay|inlay|veneer|pfm|zirconia|emax/.test(t)) return "crown";
   if(/extract|removal|impact|exo/.test(t)) return "extraction";
   if(/scal|clean|prophy|polish|curett|gum|perio|flap/.test(t)) return "scaling";
