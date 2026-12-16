@@ -56,6 +56,18 @@ export default async function handler(req, res) {
         const t = await fs.collection("waThreads").doc(phone).get();
         return res.json({ messages: msgs.slice(-300), thread: t.exists ? t.data() : { phone } });
       }
+      case "sent_log": {
+        // Every WhatsApp sent to patients (PMS sends, automations, HT Buddy),
+        // newest first, for Communication -> WhatsApp Log.
+        const days = Math.min(Math.max(Number(b.days) || 30, 1), 366);
+        const since = new Date(Date.now() - days * DAY).toISOString();
+        const snap = await fs.collection("waMessages").where("ts", ">=", since).get();
+        const out = []; snap.forEach((d) => { const m = d.data(); if (m.dir === "out") out.push(m); });
+        out.sort((x, y) => String(y.ts).localeCompare(String(x.ts)));
+        const tsnap = await fs.collection("waThreads").get();
+        const names = {}; tsnap.forEach((d) => { const t = d.data(); names[d.id] = { patientId: t.patientId || "", name: t.patientName || t.profileName || "" }; });
+        return res.json({ days, messages: out.slice(0, 3000).map((m) => Object.assign({}, m, names[m.phone] ? { patientId: m.patientId || names[m.phone].patientId, patientName: names[m.phone].name } : {})) });
+      }
       case "read": {
         const phone = normPhone(b.phone);
         await fs.collection("waThreads").doc(phone).set({ unread: 0 }, { merge: true });

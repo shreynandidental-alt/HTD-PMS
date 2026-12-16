@@ -436,7 +436,7 @@ export default async function handler(req, res) {
       });
       if (!done) {
         const brief = await buildBriefing(db);
-        const r = await sendBriefing(brief, (to, templateName, bodyValues) => sendWhatsAppTemplate({ phoneNumber: to, templateName, bodyValues }));
+        const r = await sendBriefing(brief, (to, templateName, bodyValues) => sendWhatsAppTemplate({ phoneNumber: to, templateName, bodyValues, noLog: true }));
         summary.morningBriefing = { sent: r.sent, error: r.error || null };
         await ref.set({ lastSentAt: new Date().toISOString() }, { merge: true });
       }

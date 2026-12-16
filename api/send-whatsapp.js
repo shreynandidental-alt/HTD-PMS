@@ -39,8 +39,8 @@ export default async function handler(req, res) {
   }
 
   const result = templateName
-    ? await sendWhatsAppTemplate({ countryCode, phoneNumber, templateName, languageCode, headerValues, bodyValues, callbackData })
-    : await sendWhatsAppText({ countryCode, phoneNumber, message });
+    ? await sendWhatsAppTemplate({ countryCode, phoneNumber, templateName, languageCode, headerValues, bodyValues, callbackData, source: "PMS" })
+    : await sendWhatsAppText({ countryCode, phoneNumber, message, source: "PMS" });
 
   if (!result.success) {
     return res.status(result.status || 500).json({ error: result.error });
