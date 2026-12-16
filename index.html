@@ -2203,8 +2203,11 @@ function __nz(v, d){ return (v === null || v === undefined) ? d : v; }
   });
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<link rel="stylesheet" href="/neo.css?v=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
+<script>try{if(localStorage.getItem("htdClassicUI")!=="1")document.body.classList.add("neo");}catch(e){document.body.classList.add("neo");}</script>
 
 <div class="overlay" id="loginOverlay" style="position:fixed;top:0;right:0;bottom:0;left:0;z-index:999;background:var(--off-white);display:flex;align-items:center;justify-content:center;">
   <div style="width:100%;max-width:340px;padding:24px;">
@@ -2267,6 +2270,7 @@ function __nz(v, d){ return (v === null || v === undefined) ? d : v; }
       <div class="nav-item" data-page="assist"><span class="ico" data-icon="assist"></span><span class="lbl"> Assist</span></div>
       <div class="nav-item" data-page="htbuddy"><span class="ico" data-icon="chat"></span><span class="lbl"> HT Buddy <span class="htb-nav-badge" style="display:none;background:#25D366;color:#fff;border-radius:999px;font-size:10.5px;font-weight:700;padding:1px 6px;margin-left:4px;"></span></span></div>
       <div class="nav-item" data-page="mos"><span class="ico" data-icon="megaphone"></span><span class="lbl"> Marketing OS</span></div>
+      <div class="nav-item" data-page="neo"><span class="ico" data-icon="sparkle"></span><span class="lbl"> Neo AI <span style="background:linear-gradient(135deg,#12704F,#34C59A);color:#fff;border-radius:999px;font-size:9.5px;font-weight:800;padding:1px 6px;margin-left:4px;letter-spacing:.5px;">NEW</span></span></div>
       <div class="nav-item" data-page="aiskills"><span class="ico" data-icon="sparkle"></span><span class="lbl"> AI Skills</span></div>
       <div class="nav-item" data-page="crm"><span class="ico" data-icon="ticket"></span><span class="lbl"> Loyalty &amp; CRM</span></div>
       <div class="sidebar-divider"></div>
@@ -36266,6 +36270,7 @@ async function renderMore(){
         <div class="list-row" id="rowSteril"><span class="row-ico">${icon('shield',18)}</span><span class="txt">Sterilization</span><span class="meta">Autoclave cycles, sets, traceability</span><span class="chev">${icon('chevron',16)}</span></div>
         <div class="list-row" id="rowHtBuddy"><span class="row-ico">${icon('chat',18)}</span><span class="txt">HT Buddy <span class="htb-nav-badge" style="display:none;background:#25D366;color:#fff;border-radius:999px;font-size:10.5px;font-weight:700;padding:1px 6px;"></span></span><span class="meta">WhatsApp chats · 78279 13595</span><span class="chev">${icon('chevron',16)}</span></div>
         <div class="list-row" id="rowMos"><span class="row-ico">${icon('megaphone',18)}</span><span class="txt">Marketing OS</span><span class="meta">Leads, WhatsApp AI, posts &amp; ads</span><span class="chev">${icon('chevron',16)}</span></div>
+        <div class="list-row" id="rowNeoAi"><span class="row-ico">${icon('sparkle',18)}</span><span class="txt">Neo AI</span><span class="meta">Voice commands, revenue radar, 3D teeth & more</span><span class="chev">${icon('chevron',16)}</span></div>
         <div class="list-row" id="rowAiSkills"><span class="row-ico">${icon('sparkle',18)}</span><span class="txt">AI Skills</span><span class="meta">14 AI assistants for your clinic</span><span class="chev">${icon('chevron',16)}</span></div>
         ${canAccessModule("financial")? `<div class="list-row" id="rowFinancial"><span class="row-ico">${icon('wallet',18)}</span><span class="txt">Financial</span><span class="meta">Income, expenses, budgets</span><span class="chev">${icon('chevron',16)}</span></div>` : ""}
         ${canAccessModule("inventory")? `<div class="list-row" id="rowInventory"><span class="row-ico">${icon('box',18)}</span><span class="txt">Inventory</span><span class="meta">Materials, stock, alerts</span><span class="chev">${icon('chevron',16)}</span></div>` : ""}
@@ -36291,6 +36296,7 @@ async function renderMore(){
   `;
   const wire = (id, fn)=>{ const el=document.getElementById(id); if(el) el.onclick = fn; };
   wire("rowAdmin", ()=> goTo("admin"));
+  wire("rowNeoAi", ()=>{ if(window.NEO) NEO.openKey = null; goTo("neo"); });
   wire("rowAiSkills", ()=>{ aisOpenKey = null; goTo("aiskills"); });
   wire("rowCrm", ()=> goTo("crm"));
   wire("rowSteril", ()=> goTo("steril"));
@@ -41739,5 +41745,6 @@ setupLogin(async function boot(){
   };
 })();
 </script>
+<script src="/neo.js?v=1" defer></script>
 </body>
 </html>

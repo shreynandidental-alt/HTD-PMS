@@ -121,14 +121,14 @@ NEO.outstandingByPatient = async function(){
 NEO.TOOLS = [
   {key:"command",  name:"Hey HT",               tag:"Voice & command bar",     icon:"mic",      desc:"Say “Book Nupur Thakur Friday 5 pm for RCT” — HT does it. Ctrl + K anywhere."},
   {key:"radar",    name:"Lost-Revenue Radar",   tag:"Money left on the table", icon:"trendUp",  desc:"Unstarted plans, unfinished RCTs, unpaid balances and overdue recalls — ranked by ₹."},
-  {key:"scribe",   name:"Ambient Scribe",       tag:"AI listens at the chair", icon:"notes",    desc:"Tap record during the consultation; get case notes, plan and Rx to approve."},
+  {key:"scribe",   name:"Ambient Scribe",       tag:"AI listens at the chair", icon:"note",    desc:"Tap record during the consultation; get case notes, plan and Rx to approve."},
   {key:"explainer",name:"Treatment Explainer",  tag:"Personal patient page",   icon:"share",    desc:"Their X-ray, animated procedure, EMI options and an Accept button — on WhatsApp."},
   {key:"noshow",   name:"No-Show Predictor 2.0",tag:"History + weather",       icon:"alert",    desc:"Risk for every upcoming visit, auto-confirm the risky ones, safe double-book slots."},
   {key:"mission",  name:"Mission Control",      tag:"Live clinic floor",       icon:"clinic",   desc:"Every chair live with timers, who's waiting, who's running late — one tap to inform."},
   {key:"briefing", name:"Morning Briefing",     tag:"9 AM on your WhatsApp",   icon:"sun",      desc:"A 60-second summary of the day — read it, hear it, or get it on WhatsApp."},
   {key:"inventory",name:"Inventory Autopilot",  tag:"Stock from the schedule", icon:"box",      desc:"Reads next week's bookings and works out exactly what to order."},
   {key:"timeline", name:"3D Tooth Timeline",    tag:"Time-travel the mouth",   icon:"tooth",    desc:"A rotating 3D jaw — drag the slider to watch every treatment appear over the years."},
-  {key:"xray",     name:"X-Ray Second Look",    tag:"AI + image tools",        icon:"image",    desc:"Enhance any RVG image and let AI point out areas worth a closer look."}
+  {key:"xray",     name:"X-Ray Second Look",    tag:"Experimental · AI + image tools",        icon:"image",    desc:"Enhance any RVG image and let AI point out areas worth a closer look."}
 ];
 NEO.openKey = null;
 
@@ -651,6 +651,7 @@ NEO.scribeReview = function(host, r, p, doctor){
 // =====================================================================
 NEO.procKind = function(t){
   t = String(t||"").toLowerCase();
+  if(/consult|check.?up|examination|x.?ray|iopa|opg|rvg|review|follow.?up|opinion/.test(t) && !/implant|root canal|rct|crown|filling|extract/.test(t)) return "consult";
   if(/implant/.test(t)) return "implant";
   if(/root canal|rct|endo|pulpect|pulpot/.test(t)) return "rct";
   if(/crown|bridge|cap|onlay|inlay|veneer|pfm|zirconia|emax/.test(t)) return "crown";
@@ -658,7 +659,7 @@ NEO.procKind = function(t){
   if(/scal|clean|prophy|polish|curett|gum|perio|flap/.test(t)) return "scaling";
   if(/align|invisalign|brace|ortho/.test(t)) return "aligner";
   if(/whiten|bleach/.test(t)) return "whitening";
-  if(/fill|restor|composite|gic|amalgam|cavity/.test(t)) return "filling";
+  if(/fill|restor|composite|gic|amalgam|cavity|core|build.?up/.test(t)) return "filling";
   return "general";
 };
 NEO.compressImage = function(src, maxSide, quality, maxBytes){
@@ -795,6 +796,7 @@ NEO.noshowScores = async function(fromOffset, toOffset){
   var today = NEO.today(), from = NEO.addDays(today, fromOffset||0), to = NEO.addDays(today, toOffset==null? 3 : toOffset);
   var appts = await NEO.load("appointments", 20000);
   var wx = await NEO.weather();
+  var ptById = {}; (await NEO.patients()).forEach(function(p){ ptById[p.id] = p; });
   var ob = {};
   if(NEO.canFin()) ob = await NEO.outstandingByPatient().catch(function(){ return {}; });
   var hist = {};
@@ -805,7 +807,8 @@ NEO.noshowScores = async function(fromOffset, toOffset){
     var h = hist[a.patientId] || {n:0, ns:0, cx:0, done:0};
     var s = 12, why = [];
     if(h.n >= 2){ var nsr = h.ns/h.n, cxr = h.cx/h.n; if(h.ns){ s += Math.min(40, nsr*70); why.push(h.ns+" past no-show"+(h.ns>1?"s":"")); } if(cxr >= .25){ s += 12; why.push(Math.round(cxr*100)+"% cancel rate"); } if(!h.ns && h.done>=3){ s -= 8; why.push("reliable regular"); } }
-    if(!h.done){ s += 12; why.push("first visit"); }
+    var pp = ptById[a.patientId] || {};
+    if(!h.n && !(pp.lastVisitDate && aisDateOnly(pp.lastVisitDate) < a.date)){ s += 12; why.push("first visit"); }
     var lead = a.createdAt ? aisDaysBetween(aisDateOnly(a.createdAt), a.date) : 0;
     if(lead >= 14){ s += 10; why.push("booked "+lead+" days ago"); } else if(lead === 0){ s -= 6; why.push("booked today"); }
     var m = NEO.mins(a.startTime);
@@ -985,7 +988,7 @@ NEO.briefingData = async function(){
   var vals = Object.keys(paid).map(function(k){ return paid[k]; }).sort(function(a,b){ return b-a; });
   var vipCut = vals.length? vals[Math.max(0, Math.floor(vals.length*0.05)-1)] : Infinity;
   var vips = today.filter(function(a){ return paid[a.patientId] >= vipCut && vipCut > 0; }).map(function(a){ return a.patientName; });
-  var firstVisit = today.filter(function(a){ return !appts.some(function(b){ return b.patientId===a.patientId && b.date < t && b.status==="Completed"; }); }).map(function(a){ return a.patientName; });
+  var firstVisit = today.filter(function(a){ var p = byId[a.patientId] || {}; return !(p.lastVisitDate && aisDateOnly(p.lastVisitDate) < t) && !appts.some(function(b){ return b.patientId===a.patientId && b.date < t; }); }).map(function(a){ return a.patientName; });
   var risk = (await NEO.noshowScores(0,0).catch(function(){ return []; })).filter(function(r){ return r.level==="HIGH"; }).map(function(r){ return r.a.patientName; });
   var labDue = labs.filter(function(l){ return l.patientPromisedDate && l.patientPromisedDate <= t && !/deliver/i.test(String(l.status||"")); });
   var md = t.slice(5);
@@ -1092,6 +1095,7 @@ NEO.DEFAULT_KITS = [
   { key:"scaling",   label:"Scaling / cleaning",  items:[["Prophy paste (cup)",1],["Polishing cup",1],["Scaler tip",0.05]] },
   { key:"aligner",   label:"Aligners / braces",   items:[["Aligner attachment kit",0.1],["Brackets set",0.2]] },
   { key:"whitening", label:"Whitening",           items:[["Whitening kit",1],["Gingival barrier",0.5]] },
+  { key:"consult",   label:"Consultation / check-up", items:[["Examination kit (use)",1]] },
   { key:"general",   label:"Every visit",         items:[["Gloves (pair)",2],["Mask",1],["Patient bib",1],["Suction tip",1],["Disposable tumbler",1]] }
 ];
 NEO.F.inventory = async function(body){
@@ -1205,7 +1209,7 @@ NEO.toothEvents = async function(pid){
     if(!teeth.length) return;
     ev.push({ date: aisDateOnly(it.completedAt || it.treatmentDate || pl.createdDate), teeth: teeth, kind: kind, name: it.treatment, src: "plan", started: it.status==="Started" });
   }); });
-  ev = ev.filter(function(e){ return e.date; });
+  ev = ev.filter(function(e){ return e.date && e.kind!=="consult"; });
   var seen = {};
   ev = ev.filter(function(e){ var k = e.date+"|"+e.kind+"|"+e.teeth.join(","); if(seen[k]) return false; seen[k] = 1; return true; });
   ev.sort(function(a,b){ return a.date.localeCompare(b.date); });
@@ -1351,7 +1355,7 @@ NEO.xrayView = function(x, byId){
           '<label>Brightness <input type="range" id="nxB" min="-80" max="80" value="0"></label>'+
           '<label>Contrast <input type="range" id="nxC" min="-60" max="120" value="0"></label>'+
           '<div class="neo-btnrow">'+[["inv","Invert"],["eq","Equalise"],["sharp","Sharpen"],["heat","Heat map"],["reset","Reset"]].map(function(b){ return '<button class="neo-mini" data-tool="'+b[0]+'">'+b[1]+'</button>'; }).join("")+'</div></div>'+
-        '<button class="btn btn-primary btn-block" id="nxAi">'+icon('sparkle',16)+' AI second look</button>'+
+        '<button class="btn btn-primary btn-block" id="nxAi">'+icon('sparkle',16)+' AI second look <small style="opacity:.8">(experimental)</small></button>'+
         '<div id="nxOut"></div>'+
       '</div></div>';
   host.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1396,6 +1400,7 @@ NEO.xrayView = function(x, byId){
       var obs = (r.observations||[]).filter(function(o){ return o && (o.finding||o.area); });
       $("nxOut").innerHTML = '<div class="neo-card neo-reveal" style="margin-top:12px"><div class="neo-card-h">✦ Areas worth a closer look</div>'+
         (r.imageType||r.quality? '<div class="neo-muted" style="margin-bottom:6px">'+esc([r.imageType, r.quality].filter(Boolean).join(" · "))+'</div>':"")+
+        (r.contents? '<div style="font-size:13px;margin-bottom:6px"><b>Seen:</b> '+esc(r.contents)+'</div>':"")+
         (obs.length? obs.map(function(o){ var c = String(o.confidence||"low").toLowerCase(); return '<div class="neo-obs"><span class="neo-badge '+(c==="high"?"bad":c==="medium"?"mid":"")+'">'+esc(c)+'</span><div><b>'+esc(o.area||"")+'</b> '+esc(o.finding||"")+'</div></div>'; }).join("") : "")+
         (r.summary? '<p style="margin:8px 0 0">'+esc(r.summary)+'</p>':"")+
         ((r.suggestedChecks||[]).filter(Boolean).length? '<div class="neo-card-h" style="margin-top:10px">Suggested checks</div>'+r.suggestedChecks.filter(Boolean).map(function(s){ return '<div>• '+esc(s)+'</div>'; }).join(""):"")+
