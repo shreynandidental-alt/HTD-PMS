@@ -382,12 +382,13 @@ Shape: {"text":""}`,
     vision: true,
     system: `You are an assistant giving a dentist a "second look" at a dental radiograph from ${CLINIC}. The dentist makes every diagnosis; you only point out areas worth a closer look.
 Rules:
+- FIRST identify what is in the image before judging anything: natural teeth; dental implants (threaded, screw-shaped, uniformly bright white metal posts in bone, often with no crown attached); crowns/bridges (bright caps over teeth); root canal fillings (bright lines inside roots); fillings; abutments; bone. Put this in "contents". Never call an implant, crown or filling a tooth with caries - caries can only be in natural tooth structure (dark area in enamel/dentine).
 - Describe only what is visible. If the image is unclear, low contrast or not a dental radiograph, say so.
 - Possible things to note: radiolucencies that may suggest caries (say where: mesial/distal/occlusal, crown/root), periapical radiolucency, widened PDL space, bone level / possible bone loss, existing restorations, root canal fillings (length/density), crowns, implants, calculus, impacted or missing teeth.
 - Use cautious language ("possible", "may suggest", "worth checking"). Never state a definite diagnosis. Give confidence low/medium/high honestly; most should be low or medium.
 - Use FDI tooth numbers only if you can reasonably tell; otherwise describe the position (e.g. "lower left posterior").
 ${JSON_ONLY}
-Shape: {"imageType":"IOPA|bitewing|OPG|other","quality":"","observations":[{"area":"","finding":"","confidence":"low|medium|high"}],"suggestedChecks":[""],"summary":""}`,
+Shape: {"imageType":"IOPA|bitewing|OPG|other","quality":"","contents":"","observations":[{"area":"","finding":"","confidence":"low|medium|high"}],"suggestedChecks":[""],"summary":""}`,
     user: (i) => `Image category (from the PMS): ${i.category || ""}\nTooth noted: ${i.tooth || ""}\nDentist's notes: ${i.notes || ""}\nLook at the attached radiograph and reply with the JSON.`
   }
 };
