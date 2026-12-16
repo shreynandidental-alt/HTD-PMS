@@ -136,7 +136,10 @@ export async function getAlertConfig() {
 const oneLine = (s, n) => String(s || "").replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim().slice(0, n) || "-";
 
 export async function sendStaffAlert(to, patientLabel, details, phone, template) {
-  const link = "https://htd-pms.vercel.app/?htb=" + normPhone(phone);
+  return sendStaffAlertLink(to, patientLabel, details, "https://htd-pms.vercel.app/?htb=" + normPhone(phone), template);
+}
+// Same alert with any link as {{3}} (Neo AI: plan accepted, morning briefing).
+export async function sendStaffAlertLink(to, patientLabel, details, link, template) {
   const r = await graph(`${HTB_PHONE_ID()}/messages`, {
     method: "POST",
     body: {
@@ -179,4 +182,86 @@ export async function maybeAlertStaff(msg, prevInboundAt) {
   } catch (e) {
     console.error("[htb alert]", e.message);
   }
+}
+
+// Every number saved in HT Buddy > Alerts gets this alert (Neo AI events).
+export async function alertAllStaff(label, details, link) {
+  const cfg = await getAlertConfig();
+  if (!cfg.on) return 0;
+  let n = 0;
+  for (const to of cfg.numbers) { try { await sendStaffAlertLink(to, label, details, link, cfg.template); n++; } catch (e) { console.error("[neo alert]", e.message); } }
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+// Neo AI morning briefing: a short summary of the day, sent at 9 AM (daily
+// job) to the numbers in HT Buddy > Alerts. Settings: htbConfig/briefing.
+// Uses the "daily_briefing" template if Meta has approved it, else the
+// already-approved "staff_alert" template.
+const IST_KEY = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
+const istKey = (d) => IST_KEY.format(d);
+const t12 = (hm) => { const m = /^(\d{1,2}):(\d{2})/.exec(String(hm || "")); if (!m) return ""; let h = +m[1]; const ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12; return h + ":" + m[2] + " " + ap; };
+const rs = (n) => "Rs " + Math.round(Number(n) || 0).toLocaleString("en-IN");
+
+export async function buildBriefing(fs) {
+  const now = new Date();
+  const today = istKey(now), yday = istKey(new Date(now.getTime() - 86400000));
+  const label = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" }).format(now);
+  const parts = [];
+  const apSnap = await fs.collection("appointments").where("date", "==", today).get();
+  const appts = apSnap.docs.map((d) => d.data()).filter((a) => !["Cancelled", "Rescheduled", "Reserved", "NoShow"].includes(a.status));
+  if (appts.length) {
+    appts.sort((a, b) => String(a.startTime || "").localeCompare(String(b.startTime || "")));
+    const byDoc = {}; appts.forEach((a) => { const k = a.doctor || "Unassigned"; byDoc[k] = (byDoc[k] || 0) + 1; });
+    parts.push(appts.length + " appointment" + (appts.length === 1 ? "" : "s") + " today, first at " + t12(appts[0].startTime) + " (" + Object.entries(byDoc).sort((a, b) => b[1] - a[1]).map(([k, v]) => "Dr. " + String(k).replace(/^Dr\.?\s*/i, "").split(" ")[0] + " " + v).join(", ") + ")");
+  } else parts.push("No appointments booked for today yet");
+  try {
+    const labs = (await fs.collection("labCases").get()).docs.map((d) => d.data());
+    const due = labs.filter((l) => l.patientPromisedDate && l.patientPromisedDate <= today && !/deliver/i.test(String(l.status || "")) && !l.archivedFromReadyTab);
+    if (due.length) parts.push(due.length + " lab case" + (due.length === 1 ? "" : "s") + " due or overdue for patients");
+  } catch (e) {}
+  try {
+    const md = today.slice(5);
+    const pts = (await fs.collection("patients").select("dob", "status").get()).docs.map((d) => d.data());
+    const b = pts.filter((p) => p.status !== "Archived" && p.dob && String(p.dob).slice(5, 10) === md).length;
+    if (b) parts.push(b + " patient birthday" + (b === 1 ? "" : "s"));
+  } catch (e) {}
+  try {
+    const pay = (await fs.collection("payments").where("date", ">=", yday).where("date", "<", today).get()).docs.map((d) => d.data());
+    const sum = pay.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    parts.push("Yesterday's receipts " + rs(sum) + " from " + pay.length + " payment" + (pay.length === 1 ? "" : "s"));
+  } catch (e) {}
+  try {
+    const acc = (await fs.collection("publicTreatmentPlans").where("neoAcceptedAt", ">=", yday).get()).docs.map((d) => d.data());
+    if (acc.length) parts.push(acc.length + " treatment plan" + (acc.length === 1 ? "" : "s") + " accepted online - call to book");
+  } catch (e) {}
+  return { label, text: parts.join(". ") + ".", link: "https://htd-pms.vercel.app/?neo=briefing" };
+}
+
+export async function getBriefingConfig() {
+  const snap = await db().collection("htbConfig").doc("briefing").get();
+  const c = snap.exists ? snap.data() : {};
+  return { on: c.on !== false, template: c.template || "daily_briefing", raw: c };
+}
+
+// Sends one briefing to every alert number. sendFn(to, templateName, [values]) -> {success, error}
+export async function sendBriefing(b, sendFn) {
+  const alerts = await getAlertConfig();
+  const cfg = await getBriefingConfig();
+  if (!alerts.numbers.length) return { sent: 0, error: "No numbers in HT Buddy > Alerts" };
+  let sent = 0, lastErr = "";
+  for (const to of alerts.numbers) {
+    let r = await sendFn(to, cfg.template, [b.label, oneLine(b.text, 900), b.link]);
+    if (!r || !r.success) r = await sendFn(to, "staff_alert", ["Morning briefing - " + b.label, oneLine(b.text, 900), b.link]);
+    if (r && r.success) sent++; else lastErr = (r && r.error) || "send failed";
+  }
+  return { sent, error: lastErr };
+}
+
+// HT Buddy's own sender, for the PMS's "Send to my WhatsApp now" button.
+export async function graphTemplateSend(to, name, values) {
+  const r = await graph(`${HTB_PHONE_ID()}/messages`, { method: "POST", body: {
+    messaging_product: "whatsapp", recipient_type: "individual", to: normPhone(to), type: "template",
+    template: { name, language: { code: "en" }, components: [{ type: "body", parameters: values.map((v) => ({ type: "text", text: oneLine(v, 900) })) }] } } });
+  return r.ok ? { success: true } : { success: false, error: (r.data.error && r.data.error.message) || "HTTP " + r.status };
 }
