@@ -14006,7 +14006,7 @@ async function renderCommunication(){
         <h2 class="brand-serif" style="margin:0;font-size:19px;">Communication</h2>
       </div>
       <div class="view-tabs" id="commViewTabs">
-        ${["Message","Bulk Greetings","Google Reviews"].map(v=>`<div class="tab-btn ${commView===v?'active':''}" data-view="${v}">${v}</div>`).join("")}
+        ${["Message","WhatsApp Log","Bulk Greetings","Google Reviews"].map(v=>`<div class="tab-btn ${commView===v?'active':''}" data-view="${v}">${v}</div>`).join("")}
       </div>
       <div id="commBody"></div>
     </div>
@@ -14022,8 +14022,71 @@ async function renderCommBody(){
   const body = document.getElementById("commBody");
   if(!body) return;
   if(commView==="Message") await renderCommMessage(body);
+  else if(commView==="WhatsApp Log") await renderCommWaLog(body);
   else if(commView==="Bulk Greetings") await renderCommBulkGreetings(body);
   else await renderCommReviews(body);
+}
+
+// Communication -> WhatsApp Log: every WhatsApp API message sent to patients
+// (PMS sends, 9 AM automations, HT Buddy replies) with date & time and status.
+let commWaLogDays = 30;
+async function renderCommWaLog(body){
+  body.innerHTML = `<div class="card" style="padding:16px;color:var(--charcoal-3);">Loading sent WhatsApp messages…</div>`;
+  let data;
+  try { data = await htbApi("sent_log", { days: commWaLogDays }); }
+  catch(e){ body.innerHTML = `<div class="card" style="padding:16px;color:var(--danger,#c0392b);">Couldn't load the WhatsApp log: ${escapeHtml(e.message||String(e))}</div>`; return; }
+  const patients = await dbGetAll("patients");
+  const byPhone = {};
+  patients.forEach(p=>{ [p.whatsappNumber, p.mobile].forEach(n=>{ const d = String(n||"").replace(/\D/g,"").slice(-10); if(d.length===10 && !byPhone[d]) byPhone[d] = p; }); });
+  const msgs = (data.messages||[]).map(m=>{
+    const p = byPhone[String(m.phone||"").replace(/\D/g,"").slice(-10)];
+    return Object.assign({}, m, { _pid: m.patientId || (p? p.id : ""), _name: (p && p.name) || m.patientName || "" });
+  });
+  const stColor = { read:"#1f9d6b", delivered:"#2e7dd7", sent:"#6b7680", failed:"#c0392b" };
+  const fmtDT = iso=>{ const d = new Date(iso); return d.toLocaleDateString(undefined,{day:"2-digit",month:"short",year:"numeric"})+" · "+d.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}); };
+  const srcOf = m=> m.by==="Automation"? "Automation" : m.by==="PMS"? "PMS" : (m.by? "HT Buddy" : "—");
+  body.innerHTML = `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+      <div class="field" style="flex:1;min-width:200px;margin:0;"><input id="waLogSearch" placeholder="Search patient, number, template or text..."></div>
+      <select id="waLogDays" style="padding:9px 10px;border-radius:10px;border:1px solid var(--line,#ddd);">
+        ${[7,30,90,365].map(d=>`<option value="${d}" ${commWaLogDays===d?"selected":""}>Last ${d===365?"12 months":d+" days"}</option>`).join("")}
+      </select>
+      <select id="waLogStatus" style="padding:9px 10px;border-radius:10px;border:1px solid var(--line,#ddd);">
+        <option value="">All statuses</option><option>sent</option><option>delivered</option><option>read</option><option>failed</option>
+      </select>
+    </div>
+    <div id="waLogCount" style="font-size:12px;color:var(--charcoal-3);margin-bottom:6px;"></div>
+    <div class="card" style="padding:0;overflow:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:13px;min-width:720px;">
+        <thead><tr style="text-align:left;background:var(--off-white);">
+          <th style="padding:9px 10px;">Date &amp; Time</th><th style="padding:9px 10px;">Patient</th><th style="padding:9px 10px;">Number</th>
+          <th style="padding:9px 10px;">Message</th><th style="padding:9px 10px;">Sent by</th><th style="padding:9px 10px;">Status</th>
+        </tr></thead>
+        <tbody id="waLogRows"></tbody>
+      </table>
+    </div>`;
+  const draw = ()=>{
+    const q = normalizeStr(document.getElementById("waLogSearch").value.trim());
+    const st = document.getElementById("waLogStatus").value;
+    const rows = msgs.filter(m=> (!st || (m.status||"sent")===st) && (!q || normalizeStr([m._name, m.phone, m.template, m.text].join(" ")).includes(q)));
+    document.getElementById("waLogCount").textContent = rows.length+" message"+(rows.length===1?"":"s")+" sent";
+    document.getElementById("waLogRows").innerHTML = rows.slice(0,1000).map(m=>{
+      const status = m.status||"sent";
+      return `<tr style="border-top:1px solid var(--line,#eee);vertical-align:top;">
+        <td style="padding:8px 10px;white-space:nowrap;">${fmtDT(m.ts)}</td>
+        <td style="padding:8px 10px;">${m._pid? `<a href="#" data-pid="${escapeHtml(m._pid)}" style="color:var(--accent,#34C59A);font-weight:600;">${escapeHtml(m._name||"Patient")}</a>` : escapeHtml(m._name||"—")}</td>
+        <td style="padding:8px 10px;white-space:nowrap;">${escapeHtml(htbFmtPhone(m.phone))}</td>
+        <td style="padding:8px 10px;max-width:380px;">${m.template? `<div style="font-size:11px;font-weight:700;color:var(--charcoal-3);">📋 ${escapeHtml(m.template)}</div>`:""}<div style="white-space:pre-wrap;">${escapeHtml(String(m.text||"").slice(0,300))}${String(m.text||"").length>300?"…":""}</div>${m.error? `<div style="font-size:11px;color:#c0392b;">${escapeHtml(m.error)}</div>`:""}</td>
+        <td style="padding:8px 10px;white-space:nowrap;">${escapeHtml(srcOf(m))}</td>
+        <td style="padding:8px 10px;"><span style="font-size:11px;font-weight:700;text-transform:capitalize;color:${stColor[status]||"#6b7680"};">${escapeHtml(status)}</span></td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="6" style="padding:18px;text-align:center;color:var(--charcoal-3);">No WhatsApp messages sent in this period.</td></tr>`;
+    document.querySelectorAll("#waLogRows [data-pid]").forEach(a=> a.onclick = e=>{ e.preventDefault(); openPatientProfile(a.dataset.pid); });
+  };
+  document.getElementById("waLogSearch").addEventListener("input", draw);
+  document.getElementById("waLogStatus").onchange = draw;
+  document.getElementById("waLogDays").onchange = e=>{ commWaLogDays = Number(e.target.value)||30; renderCommWaLog(body); };
+  draw();
 }
 
 async function renderCommMessage(body){
@@ -35389,13 +35452,18 @@ async function opdCardPaymentSectionHtml(patient, cur){
   plans.filter(p=>p.patientId===patient.id).forEach(pl=> (pl.items||[]).forEach(it=>{
     if(it.status==="Started"||it.status==="Completed"||it.status==="In Progress") items.push(Object.assign({}, it, {planDate: pl.createdDate}));
   }));
+  // Printed as one table: Treatment | Particulars | Date | Amount.
   const blocks = [];
+  let todayTotal = 0, pendingTotal = 0;
+  const td = 'style="padding:6px 8px;border:1px solid #cfd4d8;vertical-align:top;"';
+  const tdR = 'style="padding:6px 8px;border:1px solid #cfd4d8;text-align:right;white-space:nowrap;"';
   const block = (title, prev, todayAmt, todayLabel, nextAmt)=>{
     if(todayAmt<=0.004) return;
-    const rows = prev.map(p=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #eee;font-size:13px;"><span>Previous Part Payment Made · ${fd(p.date)}</span><span>${finMoney(p.amount,cur)}</span></div>`);
-    rows.push(`<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #eee;font-size:13px;"><b>${todayLabel}</b><b>${finMoney(todayAmt,cur)}</b></div>`);
-    if(nextAmt>0.004) rows.push(`<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #eee;font-size:13px;"><span>Pending Balance for Next Appointment</span><span>${finMoney(nextAmt,cur)}</span></div>`);
-    blocks.push(`<div style="margin-bottom:10px;"><div style="font-weight:700;font-size:14px;margin-bottom:2px;">${escapeHtml(title)}</div>${rows.join("")}</div>`);
+    todayTotal += todayAmt; if(nextAmt>0.004) pendingTotal += nextAmt;
+    const rows = prev.map(p=>({label:"Previous Part Payment Made", date:fd(p.date), amt:finMoney(p.amount,cur)}));
+    rows.push({label:"<b>"+todayLabel+"</b>", date:fd(new Date()), amt:"<b>"+finMoney(todayAmt,cur)+"</b>", hi:true});
+    if(nextAmt>0.004) rows.push({label:"Pending Balance for Next Appointment", date:"—", amt:finMoney(nextAmt,cur)});
+    blocks.push(rows.map((r,i)=>`<tr${r.hi?' style="background:#f1f7f4;"':''}>${i===0?`<td ${td} rowspan="${rows.length}"><b>${escapeHtml(title)}</b></td>`:""}<td ${td}>${r.label}</td><td ${td}>${r.date}</td><td ${tdR}>${r.amt}</td></tr>`).join(""));
   };
   const usedDues = new Set();
   items.forEach(it=>{
@@ -35443,7 +35511,16 @@ async function opdCardPaymentSectionHtml(patient, cur){
     block(dueTitle(d), prev, todayAmt, createdToday && !prev.length ? "Payment to be Made Today" : "Today's Balance Payment to be Made", r2(left - todayAmt));
   });
   if(!blocks.length) return "";
-  return `<h2 style="margin:22px 0 8px;">Payment to be Made</h2>`+blocks.join("");
+  const th = 'style="padding:7px 8px;border:1px solid #cfd4d8;background:#eef1f3;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:#333;"';
+  return `<h2 style="margin:22px 0 8px;">Payment to be Made</h2>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead><tr><th ${th}>Treatment</th><th ${th}>Particulars</th><th ${th}>Date</th><th ${th.replace("text-align:left","text-align:right")}>Amount</th></tr></thead>
+      <tbody>${blocks.join("")}</tbody>
+      <tfoot>
+        <tr style="background:#e3f1ea;"><td colspan="3" ${td}><b>Total Payment to be Made Today</b></td><td ${tdR}><b>${finMoney(r2(todayTotal),cur)}</b></td></tr>
+        ${pendingTotal>0.004? `<tr><td colspan="3" ${td}>Total Pending for Next Appointment</td><td ${tdR}>${finMoney(r2(pendingTotal),cur)}</td></tr>`:""}
+      </tfoot>
+    </table>`;
 }
 
 // HTML for one treatment's payment record: today's amount to collect,
@@ -35463,21 +35540,25 @@ function paymentDueBlockHtml(due, cur){
   const owedBeforeToday = Math.max(0, parts.filter(p=> dueDateKey(p.date)<today).reduce((s,p)=> s+(Number(p.amount)||0),0) - prevPaid);
   const toCollectToday = todayPart>0 ? todayPart + owedBeforeToday : st.balance + todayPaid;
   const cost = due.treatment && due.treatment.cost ? Number(due.treatment.cost) : 0;
+  const fd = v=> new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+  const c = 'padding:7px 8px;border:1px solid #cfd4d8;';
+  const th = `style="${c}background:#eef1f3;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:#333;"`;
+  const R = (label, date, mode, amt, extra)=> `<tr${extra?` style="${extra}"`:""}><td style="${c}">${label}</td><td style="${c}">${date||"—"}</td><td style="${c}">${mode?escapeHtml(mode):"—"}</td><td style="${c}text-align:right;white-space:nowrap;">${amt}</td></tr>`;
+  const leftOfCost = Math.max(0, cost-prevPaid-todayPaid);
   return `
-    <div style="border:1px solid #ddd;border-radius:8px;padding:10px 12px;margin-bottom:12px;">
-      <div style="font-weight:700;font-size:14px;margin-bottom:6px;">${escapeHtml(dueTitle(due))}</div>
-      ${cost? `<div class="row"><b>Total Treatment Cost</b>${finMoney(cost,cur)}</div>`:""}
-      ${prevPays.length? `
-        <div style="font-size:12px;font-weight:700;margin:8px 0 4px;">Payments collected earlier</div>
-        <table><thead><tr><th>Date</th><th>Mode</th><th style="text-align:right;">Amount</th></tr></thead><tbody>
-          ${prevPays.map(p=>`<tr><td>${new Date(p.date).toLocaleDateString()}</td><td>${escapeHtml(p.mode||"")}</td><td style="text-align:right;">${finMoney(p.amount,cur)}</td></tr>`).join("")}
-          <tr><td colspan="2"><b>Total collected earlier</b></td><td style="text-align:right;"><b>${finMoney(prevPaid,cur)}</b></td></tr>
-        </tbody></table>` : `<div class="row"><b>Collected earlier</b>${finMoney(0,cur)}</div>`}
-      <div class="row" style="font-size:15px;margin-top:8px;"><b>Today's Amount to Collect</b><b>${finMoney(toCollectToday,cur)}</b></div>
-      ${todayPaid>0? `<div class="row"><b>Collected Today</b>${finMoney(todayPaid,cur)} (${escapeHtml(todayPays.map(p=>p.mode).filter(Boolean).join(", "))})</div>`:""}
-      <div class="row"><b>Balance Remaining</b>${finMoney(st.balance,cur)}</div>
-      ${cost && cost-(prevPaid+todayPaid)>0.001 && Math.abs(cost-(prevPaid+todayPaid)-st.balance)>0.001? `<div class="row"><b>Left of Treatment Cost</b>${finMoney(Math.max(0,cost-prevPaid-todayPaid),cur)}</div>`:""}
-    </div>`;
+    <div style="font-weight:700;font-size:15px;margin:4px 0 8px;">${escapeHtml(dueTitle(due))}</div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px;">
+      <thead><tr><th ${th}>Particulars</th><th ${th}>Date</th><th ${th}>Mode</th><th ${th.replace("text-align:left","text-align:right")}>Amount</th></tr></thead>
+      <tbody>
+        ${cost? R("<b>Total Treatment Cost</b>", "", "", "<b>"+finMoney(cost,cur)+"</b>") : ""}
+        ${prevPays.map(p=> R("Payment collected earlier", fd(p.date), p.mode, finMoney(p.amount,cur))).join("")}
+        ${R(prevPays.length? "<b>Total collected earlier</b>" : "Collected earlier", "", "", (prevPays.length?"<b>":"")+finMoney(prevPaid,cur)+(prevPays.length?"</b>":""))}
+        ${R("<b>Today's Amount to Collect</b>", fd(new Date()), "", "<b>"+finMoney(toCollectToday,cur)+"</b>", "background:#e3f1ea;font-size:14px;")}
+        ${todayPays.map(p=> R("Collected today", fd(p.date), p.mode, finMoney(p.amount,cur))).join("")}
+        ${R("<b>Balance Remaining</b>", "", "", "<b>"+finMoney(st.balance,cur)+"</b>")}
+        ${cost && cost-(prevPaid+todayPaid)>0.001 && Math.abs(cost-(prevPaid+todayPaid)-st.balance)>0.001? R("Left of Treatment Cost", "", "", finMoney(leftOfCost,cur)) : ""}
+      </tbody>
+    </table>`;
 }
 
 async function printPaymentDueSlip(patient, dueId){
