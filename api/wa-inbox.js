@@ -11,6 +11,7 @@
 //   alert_get / alert_save {numbers[], on, gapHours} / alert_test
 //                                   WhatsApp alerts to the doctor for new chats
 
+import { templatePayload } from "./_lib/meta.js";
 import { HTB_PHONE_ID, HTB_WABA_ID, db, graph, normPhone, saveMessage, verifyStaff, getAlertConfig, sendStaffAlert, buildBriefing, getBriefingConfig, sendBriefing, graphTemplateSend } from "./_lib/htbuddy.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -89,7 +90,7 @@ export default async function handler(req, res) {
         const phone = normPhone(b.phone);
         if (!phone || !b.name) return res.status(400).json({ error: "Phone and template are required" });
         const params = (b.params || []).map((x) => { const s = String(x == null ? "" : x).replace(/[\r\n\t]+/g, " ").replace(/ {4,}/g, "   ").trim(); return { type: "text", text: s || "-" }; });
-        const payload = { type: "template", template: { name: b.name, language: { code: b.language || "en" }, ...(params.length ? { components: [{ type: "body", parameters: params }] } : {}) } };
+        const payload = { type: "template", template: await templatePayload(b.name, b.language || "en", params.map((p) => p.text), b.headerValues, b.buttonValues) };
         const id = await sendToMeta(phone, payload);
         const m = await saveMessage({ id, phone, dir: "out", type: "template", template: b.name, text: b.preview || "", ts: new Date().toISOString(), status: "sent", by: who.email, profileName: b.profileName || undefined });
         return res.json({ ok: true, message: m });
@@ -101,6 +102,7 @@ export default async function handler(req, res) {
           const r = await graph(next);
           if (!r.ok) return res.status(400).json({ error: (r.data.error && r.data.error.message) || "Couldn't load templates" });
           (r.data.data || []).forEach((t) => {
+            if (b.all) { out.push({ name: t.name, status: t.status, category: t.category, language: t.language, components: t.components || [] }); return; } // full list incl. buttons/headers (template check)
             if (t.status !== "APPROVED") return;
             const body = (t.components || []).find((c) => c.type === "BODY") || {};
             const head = (t.components || []).find((c) => c.type === "HEADER") || {};

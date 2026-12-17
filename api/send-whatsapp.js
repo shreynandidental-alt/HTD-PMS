@@ -32,14 +32,14 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: notConfiguredError() });
   }
 
-  const { countryCode, phoneNumber, message, templateName, languageCode, headerValues, bodyValues, callbackData } = req.body || {};
+  const { countryCode, phoneNumber, message, templateName, languageCode, headerValues, bodyValues, buttonValues, callbackData } = req.body || {};
 
   if (!templateName && (!message || !String(message).trim())) {
     return res.status(400).json({ error: "Provide either a templateName or a message" });
   }
 
   const result = templateName
-    ? await sendWhatsAppTemplate({ countryCode, phoneNumber, templateName, languageCode, headerValues, bodyValues, callbackData, source: "PMS" })
+    ? await sendWhatsAppTemplate({ countryCode, phoneNumber, templateName, languageCode, headerValues, bodyValues, buttonValues, callbackData, source: "PMS" })
     : await sendWhatsAppText({ countryCode, phoneNumber, message, source: "PMS" });
 
   if (!result.success) {
