@@ -87,7 +87,106 @@ async function postMessage(body) {
   }
 }
 
-export async function sendMetaTemplate({ countryCode, phoneNumber, templateName, languageCode, headerValues, bodyValues }) {
+// ---------------------------------------------------------------------------
+// Templates with a dynamic button (a "Visit website" / "Get directions" link
+// ending in {{1}}, or a copy-code button) need that value sent too, or Meta
+// rejects the send with error 131008 "Button at index 0 of type Url requires a
+// parameter". We read the approved template from the WhatsApp Business
+// Account and fill each such button with, in order of preference:
+//   1. buttonValues[i] passed by the caller, or
+//   2. the example value the template was approved with.
+const TPL_DEF = new Map();
+const WABA_ID = () => (process.env.WA_WABA_ID || process.env.HTB_WABA_ID || "1413283470522382").trim();
+async function templateDef(name, lang) {
+  const key = name + "|" + lang;
+  if (TPL_DEF.has(key)) return TPL_DEF.get(key);
+  let def = null;
+  try {
+    const r = await fetch(`https://graph.facebook.com/${API_VERSION()}/${WABA_ID()}/message_templates?name=${encodeURIComponent(name)}&fields=name,language,status,components&limit=20`, {
+      headers: { Authorization: `Bearer ${process.env.WA_ACCESS_TOKEN.trim()}` }
+    });
+    const d = await r.json().catch(() => ({}));
+    const list = (d && d.data || []).filter(t => t.name === name);
+    def = list.find(t => t.language === lang) || list.find(t => t.status === "APPROVED") || list[0] || null;
+  } catch (e) { def = null; }
+  TPL_DEF.set(key, def);
+  return def;
+}
+function buttonComponents(def, buttonValues) {
+  const out = [];
+  const comp = def && (def.components || []).find(c => c.type === "BUTTONS");
+  if (!comp) return out;
+  (comp.buttons || []).forEach((b, i) => {
+    const given = buttonValues && buttonValues[i] != null && String(buttonValues[i]).trim() !== "" ? String(buttonValues[i]).trim() : "";
+    if (b.type === "URL" && /\{\{\s*1\s*\}\}/.test(b.url || "")) {
+      const base = String(b.url).split(/\{\{/)[0];
+      const ex = Array.isArray(b.example) ? String(b.example[0] || "") : String(b.example || "");
+      let val = given || (ex && ex.indexOf(base) === 0 ? ex.slice(base.length) : ex.replace(/^https?:\/\/[^/]+\/?/, ""));
+      if (given && /^https?:\/\//i.test(given) && given.indexOf(base) === 0) val = given.slice(base.length);
+      out.push({ type: "button", sub_type: "url", index: String(i), parameters: [{ type: "text", text: val || "-" }] });
+    } else if (b.type === "COPY_CODE") {
+      const ex = Array.isArray(b.example) ? String(b.example[0] || "") : String(b.example || "");
+      out.push({ type: "button", sub_type: "copy_code", index: String(i), parameters: [{ type: "coupon_code", coupon_code: given || ex || "-" }] });
+    }
+  });
+  return out;
+}
+
+// Shape the header / body / button parameters to exactly what the approved
+// template expects, so a template edited in Meta (a variable added or removed,
+// a media header, a link button) never makes the send fail with
+// 132000 (wrong number of parameters), 131008 (missing parameter) or
+// 132012 (parameter format mismatch). Without a definition (lookup failed)
+// the caller's values are sent as before.
+const varCount = (t) => { const m = String(t || "").match(/\{\{\s*\d+\s*\}\}/g); return m ? new Set(m.map(x => x.replace(/\D/g, ""))).size : 0; };
+function exampleOf(c, key) {
+  const e = c && c.example && c.example[key];
+  if (!e) return [];
+  return Array.isArray(e[0]) ? e[0] : e;
+}
+function fitToTemplate(def, headerValues, bodyValues, buttonValues) {
+  const hv = (headerValues || []).filter(v => v != null && String(v).trim() !== "");
+  const bv = bodyValues || [];
+  if (!def) {
+    const comps = [];
+    const h = headerComponent(hv); if (h) comps.push(h);
+    if (bv.length) comps.push({ type: "body", parameters: bv.map(x => ({ type: "text", text: cleanParam(x) })) });
+    return comps;
+  }
+  const comps = [];
+  const cs = def.components || [];
+  const head = cs.find(c => c.type === "HEADER");
+  if (head) {
+    const fmt = String(head.format || "TEXT").toUpperCase();
+    if (fmt === "TEXT") {
+      const n = varCount(head.text);
+      if (n) {
+        const ex = exampleOf(head, "header_text");
+        const vals = []; for (let i = 0; i < n; i++) vals.push(cleanParam(hv[i] != null ? hv[i] : (ex[i] || "-")));
+        comps.push({ type: "header", parameters: vals.map(t => ({ type: "text", text: t })) });
+      }
+    } else if (fmt === "IMAGE" || fmt === "VIDEO" || fmt === "DOCUMENT") {
+      let link = hv.find(v => /^https?:\/\//i.test(String(v))) || exampleOf(head, "header_handle")[0] || "";
+      if (link) {
+        const k = fmt.toLowerCase();
+        const p = { type: k }; p[k] = { link: String(link) };
+        if (k === "document") p.document.filename = decodeURIComponent(String(link).split("?")[0].split("/").pop() || "document.pdf");
+        comps.push({ type: "header", parameters: [p] });
+      }
+    }
+  }
+  const body = cs.find(c => c.type === "BODY");
+  const nb = varCount(body && body.text);
+  if (nb) {
+    const ex = exampleOf(body, "body_text");
+    const vals = []; for (let i = 0; i < nb; i++) vals.push(cleanParam(bv[i] != null && String(bv[i]).trim() !== "" ? bv[i] : (ex[i] || "-")));
+    comps.push({ type: "body", parameters: vals.map(t => ({ type: "text", text: t })) });
+  }
+  comps.push(...buttonComponents(def, buttonValues));
+  return comps;
+}
+
+export async function sendMetaTemplate({ countryCode, phoneNumber, templateName, languageCode, headerValues, bodyValues, buttonValues }) {
   if (!metaConfigured()) {
     return { success: false, status: 500, error: "WA_ACCESS_TOKEN / WA_PHONE_NUMBER_ID are not set on the server." };
   }
@@ -95,12 +194,11 @@ export async function sendMetaTemplate({ countryCode, phoneNumber, templateName,
   if (!to) return { success: false, status: 400, error: "A valid phoneNumber is required" };
   if (!templateName) return { success: false, status: 400, error: "templateName is required" };
 
-  const components = [];
-  const header = headerComponent(headerValues);
-  if (header) components.push(header);
-  if (bodyValues && bodyValues.length) {
-    components.push({ type: "body", parameters: bodyValues.map(b => ({ type: "text", text: cleanParam(b) })) });
-  }
+  const lang0 = (languageCode || "en").trim();
+  const def = await templateDef(templateName, lang0);
+  // Use the language the template was actually approved in (en / en_US / hi ...).
+  const lang = def && def.language ? def.language : lang0;
+  const components = fitToTemplate(def, headerValues, bodyValues, buttonValues);
 
   const build = (lang) => ({
     messaging_product: "whatsapp",
@@ -110,7 +208,6 @@ export async function sendMetaTemplate({ countryCode, phoneNumber, templateName,
     template: { name: templateName, language: { code: lang }, ...(components.length ? { components } : {}) }
   });
 
-  const lang = (languageCode || "en").trim();
   let result = await postMessage(build(lang));
   // Templates made in Interakt are usually approved as "en", but some are
   // "en_US". Meta needs the exact code (error 132001 = template not found in
@@ -151,4 +248,14 @@ export async function testMeta() {
   } catch (err) {
     return { success: false, configured: true, error: err.message || "Network error reaching Meta" };
   }
+}
+
+// For other senders (HT Buddy): the template's approved language plus
+// components shaped to it. Never throws; falls back to the plain body.
+export async function templatePayload(name, languageCode, bodyValues, headerValues, buttonValues) {
+  const lang0 = (languageCode || "en").trim();
+  let def = null;
+  try { if (process.env.WA_ACCESS_TOKEN) def = await templateDef(name, lang0); } catch (e) { def = null; }
+  const components = fitToTemplate(def, headerValues, bodyValues, buttonValues);
+  return { name, language: { code: def && def.language ? def.language : lang0 }, ...(components.length ? { components } : {}) };
 }
