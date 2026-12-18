@@ -35173,6 +35173,19 @@ const dueDateKey = v=> v ? toDateKey(new Date(v)) : "";
 const dueDateFmt = v=> v ? new Date(v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}) : "—";
 
 // Treatments of this patient that a payment can be linked to.
+// A "Payment to be Made" record saves the treatment cost when it is created.
+// If the treatment's fee or discount changes later (e.g. a ₹500 discount given
+// at billing), use the current net cost of that treatment instead of the old
+// copy, so balances, part payments and prints use the right total.
+async function withLiveDueCost(dues){
+  const list = Array.isArray(dues) ? dues : [dues];
+  if(!list.some(d=> d && d.treatment && d.treatment.itemId)) return dues;
+  const net = {};
+  (await dbGetAll("treatmentPlans")).forEach(pl=> (pl.items||[]).forEach(it=>{ net[it.id] = rptItemNet(it); }));
+  list.forEach(d=>{ if(d && d.treatment && d.treatment.itemId && net[d.treatment.itemId]!=null) d.treatment = Object.assign({}, d.treatment, { cost: net[d.treatment.itemId] }); });
+  return dues;
+}
+
 async function dueTreatmentOptions(patient){
   const plans = (await dbGetAll("treatmentPlans")).filter(p=>p.patientId===patient.id);
   const out = [];
@@ -35187,6 +35200,7 @@ async function dueTreatmentOptions(patient){
 async function openPaymentDueListSheet(patient){
   const cur = await finCurrency();
   const dues = (await dbGetAll("paymentsDue")).filter(d=>d.patientId===patient.id).sort((a,b)=> (b.dueDate||"").localeCompare(a.dueDate||""));
+  await withLiveDueCost(dues);
   const totalPending = dues.reduce((s,d)=> s + computeDueStatus(d).balance, 0);
   const today = toDateKey(new Date());
   openSheet(`
@@ -35359,6 +35373,7 @@ let patientForDueForm = null;
 async function openDuePartForm(patient, dueId){
   const due = (await dbGetAll("paymentsDue")).find(x=>x.id===dueId);
   if(!due){ showToast("Not found"); return; }
+  await withLiveDueCost(due);
   const cur = await finCurrency();
   const st = computeDueStatus(due);
   const cost = due.treatment && due.treatment.cost ? Number(due.treatment.cost) : 0;
@@ -35476,7 +35491,11 @@ async function opdCardPaymentSectionHtml(patient, cur){
       myPays.filter(p=>p.invoiceId===inv.id).forEach(p=> list.push({date:p.date, amount:r2((Number(p.amount)||0)*share)}));
     });
     const linkedDues = myDues.filter(d=> d.treatment && d.treatment.itemId===it.id);
-    linkedDues.forEach(d=>{ usedDues.add(d.id); (d.payments||[]).forEach(p=> list.push({date:p.date, amount:Number(p.amount)||0})); });
+    linkedDues.forEach(d=> usedDues.add(d.id));
+    // Money actually received is the bill's payments. A payment also noted on
+    // the "Payment to be Made" record is the same money, so it is counted
+    // only when the treatment has no bill payments at all (no double count).
+    if(!list.length) linkedDues.forEach(d=> (d.payments||[]).forEach(p=> list.push({date:p.date, amount:Number(p.amount)||0})));
     list.sort((a,b)=> new Date(a.date||0)-new Date(b.date||0));
     const prev = list.filter(p=> dk(p.date)<today && p.amount>0.004);
     const paidBefore = r2(prev.reduce((s,p)=>s+p.amount,0));
@@ -35560,6 +35579,7 @@ function paymentDueBlockHtml(due, cur){
 async function printPaymentDueSlip(patient, dueId){
   const due = (await dbGetAll("paymentsDue")).find(x=>x.id===dueId);
   if(!due){ showToast("Not found"); return; }
+  await withLiveDueCost(due);
   const cur = await finCurrency();
   const clinics = await dbGetAll("clinics");
   const clinic = clinics.find(c=>c.id===patient.preferredClinicId);
