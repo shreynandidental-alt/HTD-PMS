@@ -64,17 +64,22 @@ export function normPhone(p) {
 export const last10 = (p) => String(p || "").replace(/\D/g, "").slice(-10);
 
 // Find a PMS patient for this number (only when a thread is first created).
+// Find the patient for a WhatsApp number with indexed lookups (a few
+// document reads), never by reading the whole patients collection - that
+// full scan on every logged send used up the daily Firestore read quota.
+const MATCH_CACHE = new Map();
 export async function matchPatient(phone) {
   const want = last10(phone);
   if (want.length !== 10) return null;
-  const snap = await db().collection("patients").select("name", "mobile", "whatsappNumber", "status").get();
+  if (MATCH_CACHE.has(want)) return MATCH_CACHE.get(want);
+  const forms = [want, "91" + want, "+91" + want, "0" + want, "+91 " + want, "+91-" + want, want.slice(0, 5) + " " + want.slice(5), "+91 " + want.slice(0, 5) + " " + want.slice(5)];
   let hit = null;
-  snap.forEach((doc) => {
-    if (hit) return;
-    const p = doc.data();
-    if (p.status === "Archived") return;
-    if (last10(p.mobile) === want || last10(p.whatsappNumber) === want) hit = { id: doc.id, name: p.name || "" };
-  });
+  for (const field of ["mobile", "whatsappNumber"]) {
+    const snap = await db().collection("patients").where(field, "in", forms).limit(5).get();
+    snap.forEach((doc) => { const p = doc.data(); if (!hit && p.status !== "Archived") hit = { id: doc.id, name: p.name || "" }; });
+    if (hit) break;
+  }
+  MATCH_CACHE.set(want, hit);
   return hit;
 }
 
@@ -102,7 +107,8 @@ export async function saveMessage(m) {
   const tRef = fs.collection("waThreads").doc(phone);
   const tSnap = await tRef.get();
   const t = tSnap.exists ? tSnap.data() : { phone, createdAt: doc.ts, unread: 0 };
-  if (!tSnap.exists || !t.patientId) {
+  if (!tSnap.exists || (!t.patientId && !t.matchTried)) {
+    t.matchTried = true;
     const p = await matchPatient(phone).catch(() => null);
     if (p) { t.patientId = p.id; t.patientName = p.name; }
   }
