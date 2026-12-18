@@ -14029,19 +14029,15 @@ async function renderCommBody(){
 
 // Communication -> WhatsApp Log: every WhatsApp API message sent to patients
 // (PMS sends, 9 AM automations, HT Buddy replies) with date & time and status.
-let commWaLogDays = 30;
+let commWaLogDays = 7;
 async function renderCommWaLog(body){
   body.innerHTML = `<div class="card" style="padding:16px;color:var(--charcoal-3);">Loading sent WhatsApp messages…</div>`;
   let data;
   try { data = await htbApi("sent_log", { days: commWaLogDays }); }
-  catch(e){ body.innerHTML = `<div class="card" style="padding:16px;color:var(--danger,#c0392b);">Couldn't load the WhatsApp log: ${escapeHtml(e.message||String(e))}</div>`; return; }
-  const patients = await dbGetAll("patients");
-  const byPhone = {};
-  patients.forEach(p=>{ [p.whatsappNumber, p.mobile].forEach(n=>{ const d = String(n||"").replace(/\D/g,"").slice(-10); if(d.length===10 && !byPhone[d]) byPhone[d] = p; }); });
-  const msgs = (data.messages||[]).map(m=>{
-    const p = byPhone[String(m.phone||"").replace(/\D/g,"").slice(-10)];
-    return Object.assign({}, m, { _pid: m.patientId || (p? p.id : ""), _name: (p && p.name) || m.patientName || "" });
-  });
+  catch(e){ const quota = /RESOURCE_EXHAUSTED|quota/i.test(String(e.message||e)); body.innerHTML = `<div class="card" style="padding:16px;color:var(--danger,#c0392b);">${quota? "The database's free daily read limit is used up, so the log can't load right now. It resets at 1:30 PM IST. WhatsApp sending is not affected." : "Couldn't load the WhatsApp log: "+escapeHtml(e.message||String(e))}</div>`; return; }
+  // Names come from the server (no full patient-list read here: it counts
+  // against the daily Firestore quota).
+  const msgs = (data.messages||[]).map(m=> Object.assign({}, m, { _pid: m.patientId || "", _name: m.patientName || "" }));
   const stColor = { read:"#1f9d6b", delivered:"#2e7dd7", sent:"#6b7680", failed:"#c0392b" };
   const fmtDT = iso=>{ const d = new Date(iso); return d.toLocaleDateString(undefined,{day:"2-digit",month:"short",year:"numeric"})+" · "+d.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}); };
   const srcOf = m=> m.by==="Automation"? "Automation" : m.by==="PMS"? "PMS" : (m.by? "HT Buddy" : "—");
