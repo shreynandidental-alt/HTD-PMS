@@ -11556,7 +11556,7 @@ async function openReminderTodaySheet(todayAppts){
     }, `Hi ${name}, this is a reminder that you have an appointment today at ${timeStr}.`);
     const result = await CommunicationService.send("sendText", {
       toName: name, toNumber: number, message, patientId: (p && p.id) || null,
-      templateName: "appointment_reminder", templateParams: [name, dateStr, timeStr]
+      templateName: "appointment_reminder", templateParams: [name, dateStr+" at "+timeStr]
     });
     if(result.success){
       appt.reminderSentAt = nowIso();
