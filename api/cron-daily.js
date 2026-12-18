@@ -197,7 +197,7 @@ export default async function handler(req, res) {
         const result = await sendWhatsAppTemplate({
           phoneNumber: phone,
           templateName: "appointment_reminder",
-          bodyValues: [v(appt.patientName || (patient && patient.name)), v(formatDateLong(today)), v(formatTime12h(appt.startTime))]
+          bodyValues: [v(appt.patientName || (patient && patient.name)), v(formatDateLong(today) + " at " + formatTime12h(appt.startTime))] // template: "...on {{2}}" = "date at time"
         });
         if (result.success) {
           await ref.update({ reminderSentAt: new Date().toISOString(), reminderSentBy: "auto-9am", ...TS() });
