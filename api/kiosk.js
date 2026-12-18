@@ -202,10 +202,13 @@ export default async function handler(req, res) {
       const doc = await ref.get(); if (!doc.exists) return res.status(404).json({ error: "Patient not found" });
       const p = doc.data(); const f = pickFields(body.fields); const patch = {};
       FIELDS.forEach((k) => { if (empty(p[k]) && f[k]) patch[k] = f[k]; });
+      // The patient may correct the spelling of their own name at the kiosk.
+      const renamed = f.name && !empty(p.name) && String(f.name).replace(/\s+/g, " ").trim() !== String(p.name).replace(/\s+/g, " ").trim() ? p.name : ""; // spelling or capitalisation fix
+      if (renamed) patch.name = f.name;
       if (!p.photo && body.photo) { const url = await savePhoto(doc.id, body.photo); if (url) patch.photo = url; }
       patch.updatedAt = nowIso(); patch._ts = FieldValue.serverTimestamp();
       await ref.set(patch, { merge: true });
-      await logActivity(db, "Patient profile updated via Kiosk: " + (patch.name || p.name), doc.id);
+      await logActivity(db, renamed ? "Patient changed their name via Kiosk: " + renamed + " → " + patch.name : "Patient profile updated via Kiosk: " + (patch.name || p.name), doc.id);
       return res.status(200).json({ ok: true, name: patch.name || p.name });
     }
 
