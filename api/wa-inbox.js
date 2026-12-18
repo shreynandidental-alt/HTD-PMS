@@ -60,13 +60,19 @@ export default async function handler(req, res) {
       case "sent_log": {
         // Every WhatsApp sent to patients (PMS sends, automations, HT Buddy),
         // newest first, for Communication -> WhatsApp Log.
-        const days = Math.min(Math.max(Number(b.days) || 30, 1), 366);
+        const days = Math.min(Math.max(Number(b.days) || 7, 1), 366);
         const since = new Date(Date.now() - days * DAY).toISOString();
         const snap = await fs.collection("waMessages").where("ts", ">=", since).get();
         const out = []; snap.forEach((d) => { const m = d.data(); if (m.dir === "out") out.push(m); });
         out.sort((x, y) => String(y.ts).localeCompare(String(x.ts)));
-        const tsnap = await fs.collection("waThreads").get();
-        const names = {}; tsnap.forEach((d) => { const t = d.data(); names[d.id] = { patientId: t.patientId || "", name: t.patientName || t.profileName || "" }; });
+        // Names: read only the threads of the numbers in this list (one read
+        // each), not the whole collection, to stay inside the Firestore quota.
+        const phones = Array.from(new Set(out.slice(0, 3000).map((m) => m.phone).filter(Boolean)));
+        const names = {};
+        for (let i = 0; i < phones.length; i += 100) {
+          const docs = await fs.getAll(...phones.slice(i, i + 100).map((p) => fs.collection("waThreads").doc(p)));
+          docs.forEach((d) => { if (d.exists) { const t = d.data(); names[d.id] = { patientId: t.patientId || "", name: t.patientName || t.profileName || "" }; } });
+        }
         return res.json({ days, messages: out.slice(0, 3000).map((m) => Object.assign({}, m, names[m.phone] ? { patientId: m.patientId || names[m.phone].patientId, patientName: names[m.phone].name } : {})) });
       }
       case "read": {
