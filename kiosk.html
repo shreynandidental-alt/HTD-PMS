@@ -211,17 +211,18 @@ function renderPicker(list){
 
 // ---------------- Form ----------------
 function medicalText(){ return st.medical.map(function(o){ return (o === "Others" && st.medicalOther) ? "Others: " + st.medicalOther : o; }).join(", "); }
-function renderForm(existing){
+function renderForm(existing, editAll){
   st.patient = existing; st.gender = ""; st.source = ""; st.medical = []; st.medicalOther = ""; st.photo = "";
   var miss = existing ? existing.missing : { name:1, email:1, gender:1, dob:1, address:1, medicalAlerts:1, allergies:1, hearAboutUs:1, photo:1 };
   var anyMissing = false; for(var k in miss){ if(miss[k]) anyMissing = true; }
 
-  if(existing && !anyMissing){
+  if(existing && !anyMissing && !editAll){
     root.innerHTML =
       '<div class="done"><div class="tick">✓</div><h1>Welcome back, ' + esc(existing.name) + '!</h1>' +
       '<p>Your profile is already complete. Please have a seat — our team will call you shortly.</p>' +
-      '<button class="btn" id="kCheckin">Confirm Check-In</button><button class="link" id="kBack">← Use a different number</button></div>';
+      '<button class="btn" id="kCheckin">Confirm Check-In</button><button class="link" id="kEditName">✎ Name spelled wrong? Edit my name</button><button class="link" id="kBack">← Use a different number</button></div>';
     $("kBack").onclick = renderStart;
+    $("kEditName").onclick = function(){ renderForm(existing, true); };
     $("kCheckin").onclick = function(){
       var undo = busy($("kCheckin"), "Checking in…");
       api("checkin", { patientId: existing.id }).then(function(){ renderDone(existing.name, true); }).catch(function(e){ fail(e, undo); });
@@ -231,8 +232,9 @@ function renderForm(existing){
 
   var h = [];
   h.push('<h1>' + (existing ? 'Welcome back, ' + esc(existing.name) + '!' : 'Welcome to ' + esc(brandName())) + '</h1>');
-  h.push('<div class="sub">' + (existing ? 'Just a few details to complete your profile.' : 'Please fill in your details to register with us.') + ' Fields marked * are required.</div>');
-  if(!existing || miss.name) h.push('<div class="field"><label>Full Name *</label><input id="fName" autocapitalize="words" placeholder="Your full name"></div>');
+  h.push('<div class="sub">' + (existing ? (anyMissing ? 'Just a few details to complete your profile. You can also correct your name.' : 'Correct your name below, then tap Save.') : 'Please fill in your details to register with us.') + ' Fields marked * are required.</div>');
+  // Existing patients can always correct their name (pre-filled).
+  h.push('<div class="field"><label>Full Name *</label><input id="fName" autocapitalize="words" placeholder="Your full name" value="' + (existing ? esc(existing.name || "") : "") + '"></div>');
   h.push('<div class="field"><label>Mobile Number *</label><input value="' + esc(st.mobile) + '" readonly></div>');
   if(miss.email) h.push('<div class="field"><label>Email</label><input id="fEmail" type="email" autocapitalize="off" placeholder="you@example.com (optional)"></div>');
   if(miss.gender) h.push('<div class="field"><label>Gender *</label><div class="chips" id="fGender">' + ["Male","Female","Other"].map(function(g){ return '<div class="chip" data-v="' + g + '">' + g + '</div>'; }).join("") + '</div></div>');
@@ -321,7 +323,7 @@ function val(id){ var el = $(id); return el ? (el.value || "").trim() : ""; }
 function submit(existing, miss){
   var f = { name: val("fName"), email: val("fEmail"), dob: val("fDob"), address: val("fAddress"), allergies: val("fAllergy"),
             gender: st.gender, hearAboutUs: st.source, medicalAlerts: medicalText() };
-  if((!existing || miss.name) && !f.name) return toast("Please enter your name");
+  if(!f.name) return toast("Please enter your name");
   if(miss.gender && !f.gender) return toast("Please select your gender");
   if(miss.dob && !f.dob) return toast("Please enter your date of birth");
   if(miss.address && !f.address) return toast("Please enter your address");

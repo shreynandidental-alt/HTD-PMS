@@ -19064,6 +19064,7 @@ function wireKioskBackLink(){
 
 let kioskNewFamilyMember = false;
 function renderKioskForm(existing, mobile, opts){
+  const editAll = !!(opts && opts.editName);
   kioskNewFamilyMember = !!(opts && opts.newFamilyMember);
   kioskExistingPatient = existing || null;
   kioskLookupMobile = mobile || (existing ? existing.mobile : "");
@@ -19094,7 +19095,7 @@ function renderKioskForm(existing, mobile, opts){
   const root = document.getElementById("kioskRoot");
 
   // Existing patient, profile already complete — no form needed, just confirm check-in
-  if(existing && !Object.values(missing).some(Boolean)){
+  if(existing && !Object.values(missing).some(Boolean) && !editAll){
     root.innerHTML = `
       ${kioskHeaderHtml()}
       <div class="kiosk-body">
@@ -19103,12 +19104,14 @@ function renderKioskForm(existing, mobile, opts){
           <h1 class="brand-serif">Welcome back, ${escapeHtml(existing.name)}!</h1>
           <p>Your profile is already complete. Please have a seat — our team will call you shortly.</p>
           <button class="btn btn-primary btn-block" id="btnKioskConfirmCheckin">Confirm Check-In</button>
+          <div style="text-align:center;margin:12px 0 4px;"><button type="button" id="btnKioskEditName" style="background:none;border:none;color:var(--green);font-weight:700;font-size:14px;cursor:pointer;">✎ Name spelled wrong? Edit my name</button></div>
           ${kioskBackLink()}
         </div>
       </div>
     `;
     wireKioskHeader();
     wireKioskBackLink();
+    document.getElementById("btnKioskEditName").onclick = ()=> renderKioskForm(existing, mobile, Object.assign({}, opts||{}, { editName: true }));
     const ciBtn = document.getElementById("btnKioskConfirmCheckin");
     ciBtn.onclick = kioskGuard(ciBtn, async ()=>{
       logActivity("Patient checked in via Kiosk: "+existing.name, {patientId:existing.id});
@@ -19118,7 +19121,8 @@ function renderKioskForm(existing, mobile, opts){
   }
 
   const heading = existing ? `Welcome back, ${escapeHtml(existing.name)}!` : "Welcome to Healing Touch Dental";
-  const subtext = existing ? "Just a few details to complete your profile. Fields marked * are required." : "Please fill in your details to register with us. Fields marked * are required.";
+  const anyMissing = Object.values(missing).some(Boolean);
+  const subtext = existing ? (anyMissing ? "Just a few details to complete your profile. You can also correct your name. Fields marked * are required." : "Correct your name below, then tap Save.") : "Please fill in your details to register with us. Fields marked * are required.";
   const submitLabel = existing ? "Save &amp; Check In" : "Submit Registration";
 
   root.innerHTML = `
@@ -19129,7 +19133,7 @@ function renderKioskForm(existing, mobile, opts){
         <div class="sub">${subtext}</div>
         ${kioskBackLink()}
 
-        ${(!existing || missing.name) ? `<div class="kiosk-field"><label>Full Name *</label><input id="kfName" value="${existing?escapeAttr(existing.name):''}" placeholder="Your full name"></div>` : ""}
+        <div class="kiosk-field"><label>Full Name *</label><input id="kfName" value="${existing?escapeAttr(existing.name||""):''}" placeholder="Your full name" autocapitalize="words"></div>
         <div class="kiosk-field"><label>Mobile Number *</label><input id="kfMobile" value="${escapeAttr(kioskLookupMobile)}" readonly style="background:var(--off-white);color:var(--grey);"></div>
         ${missing.email? `<div class="kiosk-field"><label>Email</label><input id="kfEmail" type="email" placeholder="you@example.com (optional)"></div>` : ""}
         ${missing.gender? `<div class="kiosk-field"><label>Gender *</label>
@@ -19203,7 +19207,8 @@ function renderKioskForm(existing, mobile, opts){
 }
 
 async function submitKioskExistingUpdate(patient, missing){
-  if(missing.name && !document.getElementById("kfName").value.trim()){ showToast("Please enter your name"); return; }
+  const newName = document.getElementById("kfName").value.replace(/\s+/g," ").trim();
+  if(!newName){ showToast("Please enter your name"); return; }
   if(missing.gender && !kioskGender){ showToast("Please select your gender"); return; }
   if(missing.dob && !document.getElementById("kfDob").value){ showToast("Please enter your date of birth"); return; }
   if(missing.address && !document.getElementById("kfAddress").value.trim()){ showToast("Please enter your address"); return; }
@@ -19211,7 +19216,8 @@ async function submitKioskExistingUpdate(patient, missing){
   if(missing.hearAboutUs && !kioskSource){ showToast("Please let us know how you heard about us"); return; }
 
   const updated = Object.assign({}, patient);
-  if(missing.name) updated.name = document.getElementById("kfName").value.trim();
+  const oldName = patient.name || "";
+  if(newName !== String(oldName).replace(/\s+/g," ").trim()) updated.name = newName; // patient corrected their name
   if(missing.email) updated.email = document.getElementById("kfEmail").value.trim();
   if(missing.gender) updated.gender = kioskGender;
   if(missing.dob) updated.dob = document.getElementById("kfDob").value;
@@ -19223,7 +19229,7 @@ async function submitKioskExistingUpdate(patient, missing){
   updated.updatedAt = nowIso();
 
   await dbPut("patients", updated);
-  logActivity("Patient profile updated via Kiosk: "+updated.name, {patientId: updated.id});
+  logActivity(updated.name!==oldName && oldName ? "Patient changed their name via Kiosk: "+oldName+" → "+updated.name : "Patient profile updated via Kiosk: "+updated.name, {patientId: updated.id});
   renderKioskSuccess(updated.name, true);
 }
 
