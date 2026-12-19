@@ -45,12 +45,25 @@ export default async function handler(req, res) {
   try {
     switch (b.action) {
       case "threads": {
-        const snap = await fs.collection("waThreads").orderBy("lastAt", "desc").limit(150).get();
+        // With "since", return only chats that changed after that time: a
+        // refresh with no new messages costs 1 read instead of ~150.
+        const since = typeof b.since === "string" && b.since ? b.since : "";
+        const q = since
+          ? fs.collection("waThreads").where("lastAt", ">", since).orderBy("lastAt", "desc").limit(150)
+          : fs.collection("waThreads").orderBy("lastAt", "desc").limit(150);
+        const snap = await q.get();
         const threads = []; snap.forEach((d) => threads.push(d.data()));
-        return res.json({ threads, phone: "7827913595" });
+        return res.json({ threads, delta: !!since, phone: "7827913595" });
       }
       case "messages": {
         const phone = normPhone(b.phone);
+        // Nothing new in this chat since the caller's copy: answer from the
+        // chat summary alone (1 read) instead of re-reading every message.
+        if (typeof b.since === "string" && b.since) {
+          const t0 = await fs.collection("waThreads").doc(phone).get();
+          const td = t0.exists ? t0.data() : null;
+          if (td && td.lastAt && String(td.lastAt) <= b.since) return res.json({ unchanged: true, thread: td });
+        }
         const snap = await fs.collection("waMessages").where("phone", "==", phone).get();
         const msgs = []; snap.forEach((d) => msgs.push(d.data()));
         msgs.sort((x, y) => String(x.ts).localeCompare(String(y.ts)));
