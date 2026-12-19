@@ -27419,8 +27419,23 @@ function htbDeepLink(){
     goTo("htbuddy");
   }catch(e){}
 }
+// Chat list refresh: ask only for chats changed since the newest one we have
+// (1 database read when nothing is new); a full reload every 10th time keeps
+// unread counts in step across devices.
+let htbThreadPolls = 0;
+function htbNewestAt(){ return htbThreads.reduce((m,t)=> String(t.lastAt||"")>m ? String(t.lastAt||"") : m, ""); }
+async function htbFetchThreads(){
+  const since = (htbThreads.length && (htbThreadPolls++ % 10)) ? htbNewestAt() : "";
+  const j = await htbApi("threads", since ? { since } : {});
+  if(j.delta){
+    const byPhone = {}; htbThreads.forEach(t=> byPhone[t.phone] = t);
+    (j.threads||[]).forEach(t=> byPhone[t.phone] = t);
+    htbThreads = Object.values(byPhone).sort((a,b)=> String(b.lastAt||"").localeCompare(String(a.lastAt||"")));
+  } else htbThreads = j.threads||[];
+  return j;
+}
 async function htbLoadThreads(){
-  try{ const j = await htbApi("threads"); htbThreads = j.threads||[]; htbDrawThreads(); htbUpdateBadge(); }
+  try{ await htbFetchThreads(); htbDrawThreads(); htbUpdateBadge(); }
   catch(e){ const el = document.getElementById("htbThreads"); if(el && !htbThreads.length) el.innerHTML = `<div class="empty-card"><b>Couldn't load chats</b>${escapeHtml(e.message)}</div>`; }
 }
 function htbDrawThreads(){
@@ -27471,15 +27486,20 @@ async function htbOpen(phone, keepScroll){
   clearInterval(htbTimer); htbTimer = setInterval(()=>{ if(!document.getElementById("htbMsgs") || htbActive!==phone){ clearInterval(htbTimer); return; } htbLoadMessages(false); }, 4000);
   if(t.unread){ htbApi("read", { phone }).then(()=>{ t.unread = 0; htbDrawThreads(); htbUpdateBadge(); }).catch(()=>{}); }
 }
+let htbMsgPolls = 0;
 async function htbLoadMessages(scroll){
   const phone = htbActive; if(!phone) return;
-  let j; try{ j = await htbApi("messages", { phone }); }catch(e){ const box = document.getElementById("htbMsgs"); if(box) box.innerHTML = `<div class="htb-day">${escapeHtml(e.message)}</div>`; return; }
+  // Re-read the whole chat only when something is new (or every 8th check,
+  // ~30 s, to pick up delivered/read ticks); otherwise 1 database read.
+  const since = (!scroll && htbMsgs.phone===phone && htbMsgs.lastAt && (htbMsgPolls++ % 8)) ? htbMsgs.lastAt : "";
+  let j; try{ j = await htbApi("messages", since ? { phone, since } : { phone }); }catch(e){ const box = document.getElementById("htbMsgs"); if(box) box.innerHTML = `<div class="htb-day">${escapeHtml(e.message)}</div>`; return; }
   if(phone!==htbActive) return;
+  if(j.unchanged){ htbDrawWindow(Object.assign(htbThreads.find(x=>x.phone===phone)||{}, j.thread||{})); return; }
   const sig = (j.messages||[]).map(m=> m.id+(m.status||"")).join("|");
   const t = Object.assign(htbThreads.find(x=>x.phone===phone)||{}, j.thread||{});
   htbDrawWindow(t);
   if(sig===htbMsgs.sig && !scroll) return;
-  htbMsgs = j.messages||[]; htbMsgs.sig = sig;
+  htbMsgs = j.messages||[]; htbMsgs.sig = sig; htbMsgs.phone = phone; htbMsgs.lastAt = String((j.thread && j.thread.lastAt) || "");
   const box = document.getElementById("htbMsgs"); if(!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   let lastDay = "";
@@ -27593,7 +27613,7 @@ function htbUpdateBadge(){
   document.querySelectorAll(".htb-nav-badge").forEach(b=>{ b.textContent = n>99? "99+" : String(n); b.style.display = n? "" : "none"; });
 }
 // Unread count on the sidebar while the PMS is open (every 45 s).
-setInterval(()=>{ if(document.hidden || document.getElementById("htbRoot") || !window.__fbAuth || !fbCurrentUserEmail) return; if(typeof canAccessModule==="function" && !canAccessModule("htbuddy")) return; htbApi("threads").then(j=>{ htbThreads = j.threads||[]; htbUpdateBadge(); }).catch(()=>{}); }, 45000);
+setInterval(()=>{ if(document.hidden || document.getElementById("htbRoot") || !window.__fbAuth || !fbCurrentUserEmail) return; if(typeof canAccessModule==="function" && !canAccessModule("htbuddy")) return; htbFetchThreads().then(()=> htbUpdateBadge()).catch(()=>{}); }, 45000);
 
 // =====================================================================
 // MARKETING OS — the Dental Marketing OS (Cloudflare) opens in its own tab
