@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0B0F0E">
+<title>HT Chat</title>
+<style>
+:root{--ink:#111b17;--mut:#66756f;--line:#e4eae7;--bg:#fff;--soft:#f3f6f5;--green:#34C59A;--deep:#0c7a5a;--dark:#0B0F0E;--wall:#e9efec;--out:#d6f5e8;--in:#fff;--red:#b42318}
+@media (prefers-color-scheme:dark){:root{--ink:#e8efec;--mut:#93a39d;--line:#24302c;--bg:#111816;--soft:#1a2320;--deep:#4fd6ae;--wall:#0b110f;--out:#0f4a38;--in:#1d2724;--red:#ff9a8f}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden}
+body{font:15px/1.4 system-ui,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+button,input,textarea,select{font:inherit;color:inherit}
+button{border:0;background:none;cursor:pointer;padding:0}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--green);outline-offset:1px}
+[hidden]{display:none!important}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.scr{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg);height:100dvh}
+.top{background:var(--dark);color:#fff;padding:max(10px,env(safe-area-inset-top)) 8px 10px 16px;display:flex;align-items:center;gap:6px;min-height:58px;flex:none}
+.top h1{font-size:20px;margin:0;flex:1;font-weight:700}
+.ib{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none}
+.ib:active{background:rgba(128,128,128,.25)}
+.find{padding:10px 14px;flex:none}
+.find input,.fld input,.fld textarea,.fld select{width:100%;border:1px solid var(--line);background:var(--soft);border-radius:12px;padding:11px 14px;min-height:46px}
+.body{flex:1;overflow-y:auto;overscroll-behavior:contain;min-height:0}
+.row{display:flex;gap:12px;align-items:center;width:100%;text-align:left;padding:11px 14px}
+.row:active{background:var(--soft)}
+.av{width:46px;height:46px;border-radius:50%;background:var(--green);color:#04261b;display:grid;place-items:center;font-weight:700;flex:none}
+.mid{flex:1;min-width:0;border-bottom:1px solid var(--line);padding-bottom:11px;margin-bottom:-11px}
+.l1,.l2{display:flex;gap:8px;align-items:baseline}
+.l1 b{flex:1;font-weight:600;font-size:16px}.l1 b,.l2 span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.l2 span:first-child{flex:1;color:var(--mut);font-size:14px}
+.tm{font-size:12px;color:var(--mut);flex:none}.tm.new{color:var(--deep);font-weight:600}
+.un{background:var(--green);color:#04261b;font-weight:700;font-size:12px;min-width:20px;height:20px;border-radius:10px;display:grid;place-items:center;padding:0 6px}
+.tabs{display:flex;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);flex:none}
+.tabs button{flex:1;padding:9px 0 8px;color:var(--mut);font-size:12.5px;display:grid;justify-items:center;gap:3px}
+.tabs button[aria-selected=true]{color:var(--deep);font-weight:700}
+.fab{position:absolute;right:16px;bottom:calc(76px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:18px;background:var(--green);color:#04261b;display:grid;place-items:center;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.note{text-align:center;color:var(--mut);padding:36px 28px}.note b{display:block;color:var(--ink);margin-bottom:4px}
+.pills{display:flex;gap:8px;padding:0 14px 10px;overflow-x:auto;flex:none}
+.pills select{border:1px solid var(--line);background:var(--soft);border-radius:10px;padding:8px 10px;min-height:40px}
+.sent{padding:12px 14px;border-bottom:1px solid var(--line);display:block;width:100%;text-align:left}
+.sent .who{display:flex;gap:8px}.sent .who b{flex:1;font-weight:600}
+.sent .tn{font-size:12.5px;color:var(--deep);font-weight:600;margin:1px 0}
+.sent p{margin:2px 0 5px;color:var(--mut);font-size:14px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
+.st{font-size:12.5px;color:var(--mut)}.st.read,.st.delivered{color:var(--deep)}.st.failed{color:var(--red);font-weight:600}
+#chat{background:var(--wall);z-index:2}
+#chat .top{padding-left:4px}.nm{flex:1;min-width:0}.nm b{display:block;font-size:16.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nm small{color:#a9b8b2}
+.win{font-size:12.5px;text-align:center;padding:6px 14px;background:var(--bg);color:var(--mut);border-bottom:1px solid var(--line);flex:none}
+.msgs{padding:10px 12px 14px;display:flex;flex-direction:column;gap:4px}
+.day{align-self:center;background:var(--bg);color:var(--mut);font-size:12px;border-radius:8px;padding:4px 10px;margin:8px 0}
+.b{max-width:84%;padding:7px 10px 5px;border-radius:12px;overflow-wrap:anywhere;background:var(--in);align-self:flex-start}
+.b.out{background:var(--out);align-self:flex-end}
+.b a{color:var(--deep)}.b .tn{font-size:12px;font-weight:700;color:var(--deep);margin-bottom:2px}
+.b .mt{font-size:11px;color:var(--mut);text-align:right;margin-top:2px}.b .mt .rd{color:#1d8fd1;font-weight:700}
+.b .er{font-size:12.5px;color:var(--red);margin-top:3px}
+.b img,.b video{max-width:100%;max-height:320px;border-radius:8px;display:block}.b audio{max-width:230px}
+.med{display:flex;gap:9px;align-items:center;background:rgba(128,128,128,.14);border-radius:9px;padding:10px 12px;font-weight:600;text-align:left}
+.comp{display:flex;gap:4px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:var(--bg);align-items:flex-end;flex:none}
+.comp textarea{flex:1;min-width:0;resize:none;border:1px solid var(--line);background:var(--soft);border-radius:22px;padding:10px 14px;max-height:130px;min-height:44px}
+.snd{background:var(--green);color:#04261b}.snd:disabled{opacity:.4}
+.btn{background:var(--green);color:#04261b;font-weight:700;border-radius:12px;min-height:48px;padding:0 18px;width:100%}.btn:disabled{opacity:.5}
+.btn.alt{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+.closed{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--bg);flex:none}
+#dim{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:5}
+#sheet{position:fixed;left:0;right:0;bottom:0;max-height:88dvh;overflow-y:auto;background:var(--bg);border-radius:18px 18px 0 0;z-index:6;padding:16px 16px calc(18px + env(safe-area-inset-bottom))}
+#sheet h2{margin:0 0 4px;font-size:18px}#sheet p{color:var(--mut);margin:0 0 12px;font-size:14px}
+.fld{margin:0 0 12px}.fld label{display:block;font-size:13px;color:var(--mut);margin-bottom:4px}
+.tpl{display:block;width:100%;text-align:left;padding:12px 0;border-bottom:1px solid var(--line)}.tpl span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--mut);font-size:13.5px}
+.prev{background:var(--out);border-radius:12px;padding:10px 12px;white-space:pre-wrap;margin-bottom:12px;max-height:34dvh;overflow:auto;font-size:14px;overflow-wrap:anywhere}
+.mi{display:flex;gap:14px;align-items:center;width:100%;padding:13px 2px;text-align:left;font-size:16px}
+#view{position:fixed;inset:0;background:#000;z-index:8;display:grid;place-items:center}#view img{max-width:100%;max-height:100dvh}
+#toast{position:fixed;left:16px;right:16px;top:74px;margin:auto;max-width:420px;background:#1d2724;color:#fff;border-radius:12px;padding:12px 16px;z-index:9;text-align:center}
+#login{z-index:4;justify-content:center;padding:24px}#login form{width:100%;max-width:360px;margin:0 auto}
+#login h1{margin:14px 0 2px;font-size:26px}#login .sub{color:var(--mut);margin:0 0 20px}
+.lnk{color:var(--deep);padding:12px 0;width:100%;text-align:center;font-weight:600}
+@media(min-width:760px){.scr{max-width:560px;margin:0 auto;border-inline:1px solid var(--line)}#sheet{max-width:560px;margin:auto}}
+</style>
+</head>
+<body>
+<div class="scr" id="home" hidden>
+  <div class="top"><h1>HT Chat</h1><button class="ib" id="menu" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3.4"/></svg></button></div>
+  <div class="find"><input id="q" type="search" placeholder="Search name or number" autocomplete="off" aria-label="Search name or number"></div>
+  <div class="pills" id="pills" hidden>
+    <select id="fDays" aria-label="Period"><option value="1">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
+    <select id="fKind" aria-label="Type"><option value="template" selected>Templates</option><option value="">All sent</option></select>
+    <select id="fSt" aria-label="Status"><option value="">Any status</option><option value="sent">Sent</option><option value="delivered">Delivered</option><option value="read">Read</option><option value="failed">Failed</option></select>
+  </div>
+  <div class="body" id="list"></div>
+  <button class="fab" id="fab" aria-label="New chat"><svg width="26" height="26" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="chats" aria-selected="true"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>Chats</button>
+    <button role="tab" data-tab="sent" aria-selected="false"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M2 13l5 5L17 7M11 17l1 1L22 7"/></svg>Sent messages</button>
+  </div>
+</div>
+<div class="scr" id="chat" hidden>
+  <div class="top"><button class="ib" id="back" aria-label="Back"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div class="nm"><b id="cName"></b><small id="cNum"></small></div><a class="ib" id="cCall" aria-label="Call" style="color:#fff"><svg width="21" height="21" viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/></svg></a></div>
+  <div class="win" id="win" hidden></div>
+  <div class="body" id="mBox"><div class="msgs" id="msgs"></div></div>
+  <div class="comp" id="comp" hidden>
+    <button class="ib" id="att" aria-label="Attach a file"><svg width="23" height="23" viewBox="0 0 24 24"><path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.700 4.700L9.300 17a1.700 1.700 0 0 1-2.400-2.400L14 7.500"/></svg></button>
+    <textarea id="txt" rows="1" placeholder="Message" aria-label="Message"></textarea>
+    <button class="ib snd" id="send" aria-label="Send"><svg width="21" height="21" viewBox="0 0 24 24"><path d="M4 12l16-8-5 16-3.500-6.500z"/></svg></button>
+  </div>
+  <div class="closed" id="closed" hidden><button class="btn" id="cTpl">Send template</button><button class="btn alt" id="cDoc">Send document</button></div>
+</div>
+<div class="scr" id="login" hidden><form id="lf">
+  <div class="av" style="width:60px;height:60px;border-radius:18px"><svg width="30" height="30" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg></div>
+  <h1>HT Chat</h1><p class="sub">Sign in with your PMS email and password.</p>
+  <div class="fld"><label for="le">Email</label><input id="le" type="email" autocomplete="username" required></div>
+  <div class="fld"><label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required></div>
+  <button class="btn" id="lb">Sign in</button><button type="button" class="lnk" id="lr">Forgot password</button></form></div>
+<div id="dim" hidden></div><div id="sheet" role="dialog" aria-modal="true" hidden></div>
+<div id="view" hidden><img alt="Photo"></div><div id="toast" role="status" hidden></div>
+<input type="file" id="fPhoto" accept="image/*,video/mp4" hidden><input type="file" id="fCam" accept="image/*" capture="environment" hidden>
+<input type="file" id="fDoc" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,image/*" hidden>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+// Same Firebase app as the PMS, so a phone already signed in there is signed in here.
+const auth = getAuth(initializeApp({ apiKey:"AIzaSyAGoza4ETqjMJug-7royY0pZfpzBgNAPFU", authDomain:"htd-pms.firebaseapp.com", projectId:"htd-pms", storageBucket:"htd-pms.firebasestorage.app", messagingSenderId:"500213236550", appId:"1:500213236550:web:86b6e6c0fb4defa38d1b47" }));
+const $ = id => document.getElementById(id);
+const esc = s => String(s==null?"":s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const rich = s => esc(s).replace(/(https?:\/\/[^\s<]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\*([^*\n]+)\*/g,"<b>$1</b>").replace(/\n/g,"<br>");
+const digits = s => String(s||"").replace(/\D/g,"");
+const norm = p => { const d = digits(p); return d.length===10 ? "91"+d : d.length===11 && d[0]==="0" ? "91"+d.slice(1) : d; };
+const fmtP = p => { const d = digits(p); return d.length===12 && d.startsWith("91") ? "+91 "+d.slice(2,7)+" "+d.slice(7) : d ? "+"+d : ""; };
+const name = t => t.patientName || t.profileName || fmtP(t.phone);
+const initials = s => (s.replace(/[^\p{L}\p{M}\d ]/gu,"").trim().split(/\s+/).slice(0,2).map(w=>[...w][0]||"").join("")||"#").toUpperCase();
+const hm = d => new Date(d).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
+const when = d => { const x = new Date(d), n = new Date(); return x.toDateString()===n.toDateString() ? hm(d) : x.toLocaleDateString([], {day:"numeric",month:"short"}); };
+const STATUS = {sent:"Sent",delivered:"Delivered",read:"Read",failed:"Failed"};
+let threads = [], cur = null, msgs = [], tab = "chats", tpls = null, sentLog = null, polls = 0, mPolls = 0, busy = false, people = null, toastT;
+const media = {};
+const toast = m => { const t=$("toast"); t.textContent=m; t.hidden=false; clearTimeout(toastT); toastT=setTimeout(()=>t.hidden=true,4200); };
+
+async function post(headers, body){
+  const u = auth.currentUser; if(!u) throw new Error("Please sign in again");
+  let r; try{ r = await fetch("/api/wa-inbox",{method:"POST",headers:Object.assign({Authorization:"Bearer "+await u.getIdToken()},headers),body}); }
+  catch(e){ throw new Error("No internet connection"); }
+  if(!r.ok){ const j = await r.json().catch(()=>({})); const m = String(j.error||"Something went wrong ("+r.status+")");
+    throw Object.assign(new Error(/RESOURCE_EXHAUSTED|quota/i.test(m) ? "The database's free daily limit is used up. It resets at 1:30 PM." : m), {needTemplate:!!j.needTemplate}); }
+  return r;
+}
+const api = async (action,data) => (await post({"Content-Type":"application/json"}, JSON.stringify(Object.assign({action},data)))).json();
+
+/* ---------- sign in ---------- */
+onAuthStateChanged(auth, u=>{
+  $("login").hidden = !!u; $("home").hidden = !u;
+  if(!u){ threads=[]; cur=null; $("chat").hidden=true; return; }
+  drawList(); loadThreads(); loadTpls().catch(()=>{});
+  const p = norm(new URLSearchParams(location.search).get("p")); if(p){ history.replaceState(null,"",location.pathname); openChat({phone:p}); }
+});
+$("lf").onsubmit = async e=>{ e.preventDefault(); $("lb").disabled=true;
+  try{ await signInWithEmailAndPassword(auth,$("le").value.trim(),$("lp").value); $("lp").value=""; }
+  catch(x){ toast(/network/.test(x.code)?"No internet connection":/too-many/.test(x.code)?"Too many attempts. Try again in a few minutes.":"Email or password is wrong"); }
+  $("lb").disabled=false; };
+$("lr").onclick = async ()=>{ const e=$("le").value.trim(); if(!e) return toast("Type your email first"); try{ await sendPasswordResetEmail(auth,e); }catch(x){} toast("If that email has an account, a reset link is on its way"); };
+
+/* ---------- lists ---------- */
+async function loadThreads(){
+  const newest = threads.reduce((m,t)=>String(t.lastAt||"")>m?t.lastAt:m,"");
+  const since = threads.length && (polls++ % 15) ? newest : "";
+  try{ const j = await api("threads", since?{since}:{});
+    if(j.delta){ const by={}; threads.concat(j.threads).forEach(t=>by[t.phone]=t); threads=Object.values(by); } else threads=j.threads;
+    threads.sort((a,b)=>String(b.lastAt||"").localeCompare(String(a.lastAt||""))); loadThreads.err=""; loadThreads.ok=true;
+  }catch(e){ loadThreads.err=e.message; }
+  if(tab==="chats") drawList();
+}
+const match = (q,...f) => { const d=digits(q); q=q.toLowerCase().trim(); return !q || f.some(x=>String(x||"").toLowerCase().includes(q)) || (d.length>2 && f.some(x=>digits(x).includes(d))); };
+function drawList(){
+  const q=$("q").value, L=$("list"); $("pills").hidden = tab!=="sent"; $("fab").hidden = tab!=="chats";
+  if(tab==="chats"){
+    const list = threads.filter(t=>match(q,name(t),t.profileName,t.phone));
+    L.innerHTML = list.map(t=>`<button class="row" data-p="${esc(t.phone)}"><span class="av">${esc(initials(name(t)))}</span><span class="mid"><span class="l1"><b>${esc(name(t))}</b><span class="tm ${t.unread?"new":""}">${t.lastAt?when(t.lastAt):""}</span></span><span class="l2"><span>${t.lastDir==="out"?"You: ":""}${esc(t.lastPreview)}</span>${t.unread?`<span class="un">${t.unread}</span>`:""}</span></span></button>`).join("")
+      || `<div class="note">${loadThreads.err?`<b>Couldn't load chats</b>${esc(loadThreads.err)}`:!loadThreads.ok?"Loading chats…":q?"<b>No chats match</b>Tap + to find any patient.":"<b>No chats yet</b>Tap + to message a patient."}</div>`;
+    L.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>openChat(threads.find(t=>t.phone===b.dataset.p)));
+  } else {
+    if(!sentLog){ L.innerHTML=`<div class="note">Loading sent messages…</div>`; return; }
+    if(sentLog.err){ L.innerHTML=`<div class="note"><b>Couldn't load sent messages</b>${esc(sentLog.err)}</div>`; return; }
+    const k=$("fKind").value, s=$("fSt").value;
+    const list = sentLog.filter(m=>(!k||m.type===k)&&(!s||(m.status||"sent")===s)&&match(q,m.patientName,m.phone,m.template,bodyOf(m)));
+    L.innerHTML = list.slice(0,400).map((m,i)=>`<button class="sent" data-i="${sentLog.indexOf(m)}"><span class="who"><b>${esc(m.patientName||fmtP(m.phone))}</b><span class="tm">${new Date(m.ts).toLocaleDateString([], {day:"numeric",month:"short"})}, ${hm(m.ts)}</span></span>${m.template?`<div class="tn">${esc(nice(m.template))}</div>`:""}<p>${esc(bodyOf(m)||fileLabel(m))}</p><span class="st ${esc(m.status)}">${STATUS[m.status]||"Sent"}${m.status==="failed"&&m.error?": "+esc(m.error):""}</span></button>`).join("") || `<div class="note"><b>Nothing sent</b>No messages match these filters.</div>`;
+    L.querySelectorAll("[data-i]").forEach(b=>b.onclick=()=>{ const m=sentLog[b.dataset.i]; openChat(threads.find(t=>t.phone===m.phone)||{phone:m.phone,patientName:m.patientName}); });
+  }
+}
+async function loadSent(){ sentLog=null; drawList(); try{ await loadTpls().catch(()=>{}); sentLog=(await api("sent_log",{days:+$("fDays").value})).messages; }catch(e){ sentLog=Object.assign([],{err:e.message}); } if(tab==="sent") drawList(); }
+document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{ tab=b.dataset.tab; document.querySelectorAll("[data-tab]").forEach(x=>x.setAttribute("aria-selected",x===b)); $("q").value=""; $("list").scrollTop=0; tab==="sent"?loadSent():drawList(); });
+$("q").oninput=drawList; $("fDays").onchange=loadSent; $("fKind").onchange=$("fSt").onchange=drawList;
+
+/* ---------- templates ---------- */
+const nice = n => { const s=String(n||"").replace(/_/g," ").trim(); return s.charAt(0).toUpperCase()+s.slice(1); };
+async function loadTpls(){ if(!tpls) tpls=(await api("templates")).templates; return tpls; }
+const fill = (b,v) => String(b).replace(/\{\{\s*(\d+)\s*\}\}/g,(m,n)=>v[n-1]||m);
+function bodyOf(m){ if(m.text) return m.text; if(m.type!=="template") return m.caption||""; const t=(tpls||[]).find(x=>x.name===m.template); return t ? fill(t.body,m.params||[]).replace(/\{\{\d+\}\}/g,"…") : ""; }
+const fileLabel = m => m.type==="image"?"Photo":m.type==="video"?"Video":m.type==="audio"?"Voice note":m.type==="sticker"?"Sticker":m.filename||"Document";
+
+/* ---------- one chat ---------- */
+const isOpen = t => t.lastInboundAt && Date.now()-new Date(t.lastInboundAt) < 864e5;
+function openChat(t, silent){
+  closeSheet(true); cur=Object.assign({},t); msgs=[]; mPolls=0; $("chat").hidden=false; $("txt").value=""; grow();
+  $("msgs").innerHTML=`<div class="day">Loading…</div>`; head(); $("comp").hidden=$("closed").hidden=$("win").hidden=true;
+  if(!silent && !(history.state&&history.state.chat)) history.pushState({chat:1},"");
+  loadMsgs(true);
+}
+function head(){ $("cName").textContent=name(cur); $("cNum").textContent=fmtP(cur.phone); $("cCall").href="tel:+"+cur.phone; }
+function drawWin(){ const o=isOpen(cur), w=$("win"); $("comp").hidden=!o; $("closed").hidden=o; w.hidden=false;
+  if(o){ const l=864e5-(Date.now()-new Date(cur.lastInboundAt)); const h=Math.floor(l/36e5); w.textContent="You can reply freely for "+(h?h+" h ":"")+Math.floor(l%36e5/6e4)+" min"; }
+  else w.textContent="No message from this patient in the last 24 hours, so WhatsApp only allows a template."; }
+async function loadMsgs(force){
+  const p=cur&&cur.phone; if(!p) return;
+  const since = !force && msgs.at && (++mPolls % 6) ? msgs.at : "";
+  let j; try{ j=await api("messages",since?{phone:p,since}:{phone:p}); }
+  catch(e){ if(cur&&cur.phone===p&&!msgs.at) $("msgs").innerHTML=`<div class="day">${esc(e.message)}</div>`; return; }
+  if(!cur||cur.phone!==p) return;
+  const keep=cur.patientName; Object.assign(cur,j.thread); if(!cur.patientName) cur.patientName=keep; head(); drawWin();
+  if(j.unchanged) return;
+  const sig=j.messages.map(m=>m.id+m.status).join(); if(sig===msgs.sig && !force){ msgs.at=j.thread.lastAt; return; }
+  const box=$("mBox"), stick=force||box.scrollHeight-box.scrollTop-box.clientHeight<140;
+  msgs=j.messages; msgs.sig=sig; msgs.at=j.thread.lastAt||"0"; drawMsgs(); if(stick) box.scrollTop=box.scrollHeight;
+  if(j.thread.unread){ api("read",{phone:p}).catch(()=>{}); const t=threads.find(x=>x.phone===p); if(t){ t.unread=0; if(tab==="chats") drawList(); } }
+}
+function drawMsgs(){
+  let d=""; $("msgs").innerHTML = msgs.map(m=>{
+    const day=new Date(m.ts).toDateString(), dh=day!==d?`<div class="day">${new Date(m.ts).toLocaleDateString([], {weekday:"short",day:"numeric",month:"short"})}</div>`:""; d=day;
+    let c=""; if(m.type==="template") c=`<div class="tn">${esc(nice(m.template))}</div>${rich(bodyOf(m))}`;
+    else if(m.mediaId){ const u=media[m.mediaId]; c = u&&/image|sticker/.test(m.type)?`<img src="${u}" alt="Photo" data-img>`:u&&m.type==="video"?`<video src="${u}" controls></video>`:u&&m.type==="audio"?`<audio src="${u}" controls></audio>`:`<button class="med" data-m="${esc(m.id)}"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg><span>${esc(fileLabel(m))}</span></button>`; if(m.caption) c+=`<div>${rich(m.caption)}</div>`; }
+    else c=rich(m.text);
+    const by=m.dir==="out"&&m.by?(/^(ai|bot)$/.test(m.by)?"AI reply, ":esc(m.by.split("@")[0])+", "):"";
+    const tick=m.dir!=="out"?"":m.status==="read"?' <span class="rd">Read</span>':m.status==="delivered"?" Delivered":m.status==="failed"?"":" Sent";
+    return `${dh}<div class="b ${m.dir==="out"?"out":""}">${c}<div class="mt">${by}${hm(m.ts)}${tick}</div>${m.status==="failed"?`<div class="er">Not delivered${m.error?": "+esc(m.error):""}</div>`:""}</div>`;
+  }).join("") || `<div class="day">No messages with this patient yet</div>`;
+  $("msgs").querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>getMedia(b,msgs.find(m=>m.id===b.dataset.m)));
+  $("msgs").querySelectorAll("[data-img]").forEach(i=>i.onclick=()=>{ $("view").firstElementChild.src=i.src; $("view").hidden=false; });
+}
+$("view").onclick=()=>$("view").hidden=true;
+async function getMedia(btn,m){ const s=btn.lastElementChild; s.textContent="Opening…";
+  try{ if(!media[m.mediaId]){ const r=await post({"Content-Type":"application/json"},JSON.stringify({action:"media",mediaId:m.mediaId,raw:true})); media[m.mediaId]=URL.createObjectURL(await r.blob()); }
+    if(m.type==="document"){ const a=document.createElement("a"); a.href=media[m.mediaId]; a.download=m.filename||"document"; a.click(); s.textContent=fileLabel(m)+" (saved to Downloads)"; } else drawMsgs();
+  }catch(e){ s.textContent=e.message; } }
+const grow=()=>{ const t=$("txt"); t.style.height="auto"; t.style.height=Math.min(130,t.scrollHeight+2)+"px"; $("send").disabled=!t.value.trim(); };
+$("txt").oninput=grow;
+$("send").onclick=async()=>{ const text=$("txt").value.trim(), p=cur.phone; if(!text||busy) return; busy=true; $("send").disabled=true;
+  try{ await api("send_text",{phone:p,text}); if(cur&&cur.phone===p){ $("txt").value=""; await loadMsgs(true); } loadThreads(); }
+  catch(e){ toast(e.message); if(e.needTemplate&&cur){ cur.lastInboundAt=null; drawWin(); } } busy=false; grow(); };
+$("cTpl").onclick=()=>tplSheet(cur); $("cDoc").onclick=$("att").onclick=()=>attachSheet();
+$("back").onclick=()=>history.state&&history.state.chat?history.back():closeChat();
+function closeChat(){ cur=null; $("chat").hidden=true; if(tab==="chats") loadThreads(); }
+
+/* ---------- sheets ---------- */
+function openSheet(h){ $("sheet").innerHTML=h; $("sheet").scrollTop=0; $("sheet").hidden=$("dim").hidden=false; if(!history.state) history.pushState({s:1},""); }
+function closeSheet(){ $("sheet").hidden=$("dim").hidden=true; }
+$("dim").onclick=()=>closeSheet();
+window.onpopstate=()=>{ if(!$("view").hidden){ $("view").hidden=true; if(cur) history.pushState({chat:1},""); return; } if(!$("sheet").hidden){ closeSheet(); if(cur) history.pushState({chat:1},""); return; } if(cur) closeChat(); };
+$("menu").onclick=()=>{ openSheet(`<h2>HT Chat</h2><p>${esc(auth.currentUser.email)}<br>Sending from +91 78279 13595</p><button class="mi" id="mR">Refresh patient list</button><button class="mi" id="mP">Open the full PMS</button><button class="mi" id="mO">Sign out</button>`);
+  $("mR").onclick=()=>{ localStorage.removeItem("htchatPeople"); people=null; closeSheet(); loadPeople().then(()=>toast("Patient list updated"),e=>toast(e.message)); };
+  $("mP").onclick=()=>location.href="/"; $("mO").onclick=()=>{ if(!confirm("Sign out of HT Chat and the PMS on this phone?")) return; localStorage.removeItem("htchatPeople"); people=null; closeSheet(); signOut(auth); }; };
+// Patient names and numbers are kept on the phone for a week, so searching costs no database reads.
+async function loadPeople(){ if(people) return people;
+  try{ const c=JSON.parse(localStorage.getItem("htchatPeople")); if(c&&Date.now()-c.at<6048e5) return people=c.list; }catch(e){}
+  people=(await api("patients_index")).patients; try{ localStorage.setItem("htchatPeople",JSON.stringify({at:Date.now(),list:people})); }catch(e){} return people; }
+$("fab").onclick=()=>{ openSheet(`<h2>New chat</h2><p>Find a patient, or type any 10-digit number.</p><div class="fld"><input id="nq" type="search" placeholder="Name, number or patient ID" autocomplete="off" aria-label="Find a patient"></div><div id="nl" style="min-height:44dvh"></div>`);
+  const q=$("nq"); let tm, extra=[]; q.focus();
+  const go=p=>openChat(threads.find(t=>t.phone===norm(p.m))||{phone:norm(p.m),patientId:p.id,patientName:p.n});
+  const draw=()=>{ const el=$("nl"); if(!el) return; const v=q.value.trim(), d=digits(v); if(v.length<2){ el.innerHTML=""; return; }
+    const seen=new Set(), list=(people||[]).concat(extra).filter(p=>!seen.has(p.id)&&match(v,p.n,p.m,p.c)&&seen.add(p.id)).slice(0,40);
+    el.innerHTML=(d.length>=10&&d.length<=13&&!/[a-z]/i.test(v)?`<button class="row" data-num><span class="av">#</span><span class="mid"><b>Message ${esc(fmtP(norm(d)))}</b></span></button>`:"")+list.map((p,i)=>`<button class="row" data-n="${i}"><span class="av">${esc(initials(p.n))}</span><span class="mid"><span class="l1"><b>${esc(p.n)}</b></span><span class="l2"><span>${esc(p.m)}${p.c?" · "+esc(p.c):""}</span></span></span></button>`).join("")||`<div class="note">${people?"No patient found":"Loading patients…"}</div>`;
+    el.querySelectorAll("[data-n]").forEach(b=>b.onclick=()=>go(list[b.dataset.n])); const n=el.querySelector("[data-num]"); if(n) n.onclick=()=>go({m:d,n:""});
+    clearTimeout(tm); if(people&&!list.length) tm=setTimeout(async()=>{ try{ extra=(await api("find_patient",{q:v})).patients; if(extra.length&&q.value.trim()===v) draw(); }catch(e){} },500); };
+  q.oninput=draw; loadPeople().then(draw,e=>{ people=null; toast(e.message); }); };
+async function tplSheet(t){
+  openSheet(`<h2>Send a template</h2><p>To ${esc(name(t))}</p><div class="fld"><input id="tq" type="search" placeholder="Search templates" aria-label="Search templates"></div><div id="tl"><div class="note">Loading…</div></div>`);
+  try{ await loadTpls(); }catch(e){ if($("tl")) $("tl").innerHTML=`<div class="note">${esc(e.message)}</div>`; return; }
+  const draw=()=>{ if(!$("tl")) return; const v=$("tq").value.toLowerCase(); $("tl").innerHTML=tpls.filter(x=>x.name!=="staff_alert"&&(nice(x.name)+x.name+x.body).toLowerCase().includes(v)).map(x=>`<button class="tpl" data-t="${esc(x.name)}|${esc(x.language)}"><b>${esc(nice(x.name))}</b><span>${esc(x.body)}</span></button>`).join("")||`<div class="note">No template matches</div>`;
+    $("tl").querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>tplFill(t,tpls.find(x=>x.name+"|"+x.language===b.dataset.t))); };
+  $("tq").oninput=draw; draw(); }
+function tplFill(t,x){
+  // Label each blank with the words just before it in the message.
+  const hint=i=>{ const b=x.body.split(new RegExp("\\{\\{\\s*"+i+"\\s*\\}\\}"))[0].replace(/\{\{\d+\}\}/g,"…").replace(/\*/g,"").trimEnd(); return b.slice(-38).replace(/^\S*\s/,"").replace(/\s+/g," ").trim(); };
+  openSheet(`<h2>${esc(nice(x.name))}</h2><p>To ${esc(name(t))}, ${esc(fmtP(t.phone))}</p><div class="prev" id="pv"></div>${Array.from({length:x.params},(_,i)=>`<div class="fld"><label for="v${i}">${i?`Blank ${i+1}, after “${esc(hint(i+1))}”`:"Blank 1, usually the patient's name"}</label><input id="v${i}" data-v value="${i?"":esc(t.patientName||t.profileName||"")}"></div>`).join("")}<button class="btn" id="tg">Send template</button><button class="lnk" id="tb">Choose another</button>`);
+  const inp=[...$("sheet").querySelectorAll("[data-v]")], vals=()=>inp.map(i=>i.value.trim()), pv=()=>$("pv").innerHTML=rich(fill(x.body,vals())); inp.forEach(i=>i.oninput=pv); pv();
+  $("tb").onclick=()=>tplSheet(t);
+  $("tg").onclick=async e=>{ const v=vals(); if(v.some(s=>!s)) return toast("Fill in every blank"); const b=e.target; b.disabled=true; b.textContent="Sending…";
+    try{ await api("send_template",{phone:t.phone,name:x.name,language:x.language,params:v,preview:fill(x.body,v)}); closeSheet(); toast("Template sent"); loadMsgs(true); loadThreads(); }
+    catch(er){ toast(er.message); b.disabled=false; b.textContent="Send template"; } }; }
+
+/* ---------- attachments ---------- */
+const TYPES={pdf:"application/pdf",doc:"application/msword",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",xls:"application/vnd.ms-excel",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",ppt:"application/vnd.ms-powerpoint",pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation",txt:"text/plain",mp4:"video/mp4",jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png"};
+function attachSheet(){ openSheet(`<h2>Attach</h2><p>${isOpen(cur)?"It goes as a normal WhatsApp attachment.":"The patient gets your document template with a link to open the file."}</p><button class="mi" id="aD"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h7"/></svg>Document (PDF, Word, Excel)</button><button class="mi" id="aP"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15 9h.01"/></svg>Photo or video</button><button class="mi" id="aC"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.500"/></svg>Take a photo</button>`);
+  $("aD").onclick=()=>$("fDoc").click(); $("aP").onclick=()=>$("fPhoto").click(); $("aC").onclick=()=>$("fCam").click(); }
+for(const id of ["fDoc","fPhoto","fCam"]) $(id).onchange=e=>{ const f=e.target.files[0]; e.target.value=""; if(f&&cur) prep(f); };
+async function shrink(f){ const bmp=await createImageBitmap(f); const k=Math.min(1,2400/Math.max(bmp.width,bmp.height)); const c=document.createElement("canvas"); c.width=Math.round(bmp.width*k); c.height=Math.round(bmp.height*k); const x=c.getContext("2d"); x.fillStyle="#fff"; x.fillRect(0,0,c.width,c.height); x.drawImage(bmp,0,0,c.width,c.height);
+  return new Promise(r=>c.toBlob(r,"image/jpeg",.88)); }
+async function prep(f){
+  const t=cur, ext=(f.name.split(".").pop()||"").toLowerCase(); let mime=TYPES[ext]||f.type, blob=f, nm=f.name||"file";
+  if(/^image\//.test(f.type||mime) && (f.size>15e5 || !/^image\/(jpeg|png)$/.test(mime))){ try{ blob=await shrink(f); mime="image/jpeg"; nm=nm.replace(/\.[^.]+$/,"")+".jpg"; }catch(e){ return toast("This photo can't be opened. Try another one."); } }
+  if(!Object.values(TYPES).includes(mime)) return toast("WhatsApp doesn't accept this file type");
+  if(blob.size>4.3*1048576) return toast("This file is "+(blob.size/1048576).toFixed(1)+" MB. The limit is 4 MB.");
+  const o=isOpen(t), url=/^image/.test(mime)?URL.createObjectURL(blob):"";
+  openSheet(`<h2>Send to ${esc(name(t))}</h2><p>${esc(nm)}, ${blob.size>1048576?(blob.size/1048576).toFixed(1)+" MB":Math.max(1,Math.round(blob.size/1024))+" KB"}</p>${url?`<img src="${url}" alt="" style="max-width:100%;max-height:36dvh;border-radius:12px;display:block;margin:0 auto 12px">`:""}${o?`<div class="fld"><label for="cp">Caption (optional)</label><input id="cp"></div>`:`<div class="fld"><label for="cp">File name the patient sees</label><input id="cp" value="${esc(nm.replace(/\.[^.]+$/,""))}"></div>`}<button class="btn" id="ag">${o?"Send":"Send as template with link"}</button><button class="lnk" id="ax">Cancel</button>`);
+  $("ax").onclick=()=>closeSheet();
+  $("ag").onclick=async e=>{ const b=e.target; b.disabled=true; b.textContent="Sending…"; const c=$("cp").value.trim(); const n=!o&&c?c+nm.slice(nm.lastIndexOf(".")):nm;
+    try{ const r=await (await post({"Content-Type":"application/octet-stream","X-File":encodeURIComponent(JSON.stringify({phone:t.phone,name:n,mime,caption:o?c:"",patientName:t.patientName||t.profileName||""}))},blob)).json(); closeSheet(); toast(r.how==="link"?"Sent as a link":"Sent"); loadMsgs(true); loadThreads(); }
+    catch(er){ toast(er.message); b.disabled=false; b.textContent="Try again"; } }; }
+
+/* ---------- refresh ---------- */
+setInterval(()=>{ if(document.hidden||!auth.currentUser) return; if(cur) loadMsgs(); else if(tab==="chats") loadThreads(); }, 8000);
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden&&auth.currentUser){ if(cur) loadMsgs(); else if(tab==="chats") loadThreads(); } });
+</script>
+</body>
+</html>

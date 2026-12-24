@@ -35831,14 +35831,14 @@ async function printPatientSummary(patient, opts){
   }
   if(sec.invoice && myInvoices.length){
     bodyHtml += `<h2 style="margin:22px 0 8px;">Invoices</h2>`;
-    bodyHtml += `<table><thead><tr><th>Invoice</th><th>Date</th><th>Total</th><th>Paid</th><th>Balance</th></tr></thead><tbody>
-      ${myInvoices.map(i=>`<tr><td>${escapeHtml(i.invoiceNumber||"")}</td><td>${new Date(i.date).toLocaleDateString()}</td><td>${finMoney(i.totalNet||0,cur)}</td><td>${finMoney(i.amountPaid||0,cur)}</td><td>${finMoney(Math.max(0,(i.totalNet||0)-(i.amountPaid||0)),cur)}</td></tr>`).join("")}
+    bodyHtml += `<table><thead><tr><th>Invoice</th><th>Date</th><th>Treatment</th><th>Total</th><th>Paid</th><th>Balance</th></tr></thead><tbody>
+      ${myInvoices.map(i=>`<tr><td>${escapeHtml(i.invoiceNumber||"")}</td><td>${new Date(i.date).toLocaleDateString()}</td><td>${escapeHtml(invoiceTreatmentsBrief(i)||"—")}</td><td>${finMoney(i.totalNet||0,cur)}</td><td>${finMoney(i.amountPaid||0,cur)}</td><td>${finMoney(Math.max(0,(i.totalNet||0)-(i.amountPaid||0)),cur)}</td></tr>`).join("")}
     </tbody></table>`;
   }
   if(sec.receipts && myPayments.length){
     bodyHtml += `<h2 style="margin:22px 0 8px;">Receipts</h2>`;
-    bodyHtml += `<table><thead><tr><th>Date</th><th>Amount</th><th>Mode</th></tr></thead><tbody>
-      ${myPayments.map(pmt=>`<tr><td>${new Date(pmt.date).toLocaleDateString()}</td><td>${finMoney(pmt.amount,cur)}</td><td>${escapeHtml(pmt.mode||"")}</td></tr>`).join("")}
+    bodyHtml += `<table><thead><tr><th>Date</th><th>Treatment</th><th>Amount</th><th>Mode</th></tr></thead><tbody>
+      ${myPayments.map(pmt=>`<tr><td>${new Date(pmt.date).toLocaleDateString()}</td><td>${escapeHtml(receiptTreatmentsBrief(pmt, invoicesAll, []))}</td><td>${finMoney(pmt.amount,cur)}</td><td>${escapeHtml(pmt.mode||"")}</td></tr>`).join("")}
     </tbody></table>`;
   }
   if(sec.followups && followList.length){
@@ -36235,6 +36235,31 @@ async function printSelectedPrescriptions(selected, patient){
   logActivity("Printed selected prescriptions for "+patient.name, {patientId: patient.id});
 }
 
+// Short treatment text for one bill, e.g. "Root Canal Treatment (Tooth 15), Scaling ×2".
+function invoiceTreatmentsBrief(inv){
+  const seen = [], count = {};
+  ((inv && inv.items) || []).forEach(it=>{
+    let t = String(it.description||"").split("\n")[0].replace(/\s+/g," ").trim();
+    if(!t) return;
+    if(it.tooth && t.indexOf(String(it.tooth))<0) t += " (Tooth "+it.tooth+")";
+    if(!count[t]){ count[t] = 0; seen.push(t); }
+    count[t] += Math.max(1, Number(it.qty)||1);
+  });
+  return seen.map(t=> t+(count[t]>1 ? " ×"+count[t] : "")).join(", ");
+}
+// Treatment a receipt was paid for: from its bill, else its insurance claim,
+// else what kind of payment it was (advance / wallet credit).
+function receiptTreatmentsBrief(p, invoices, claims){
+  const inv = p.invoiceId ? invoices.find(i=>i.id===p.invoiceId) : null;
+  const fromBill = invoiceTreatmentsBrief(inv);
+  if(fromBill) return fromBill;
+  const claim = p.claimId ? claims.find(c=>c.id===p.claimId) : null;
+  if(claim && claim.treatment) return String(claim.treatment);
+  if(p.type==="Wallet") return "Wallet credit";
+  if(p.type==="Insurance") return "Insurance reimbursement";
+  return String(p.notes||"").split("\n")[0].trim() || (p.invoiceId ? "Payment" : "Advance payment");
+}
+
 async function printSelectedInvoices(selected, patient){
   // All selected bills made out to the same other person: print in that name.
   const names = new Set(selected.map(i=> invoiceBillTo(i) ? normalizeStr(i.billTo.name) : ""));
@@ -36244,8 +36269,8 @@ async function printSelectedInvoices(selected, patient){
   const cur = await finCurrency();
   selected.sort((a,b)=> new Date(a.date)-new Date(b.date));
   const bodyHtml = `<h2 style="margin:0 0 10px;">Invoices</h2>
-    <table><thead><tr><th>Date</th><th>Invoice #</th><th>Total</th><th>Paid</th><th>Balance</th></tr></thead><tbody>
-      ${selected.map(inv=>`<tr><td>${new Date(inv.date).toLocaleDateString()}</td><td>${escapeHtml(inv.invoiceNumber||"")}</td><td>${finMoney(inv.totalNet||0,cur)}</td><td>${finMoney(inv.amountPaid||0,cur)}</td><td>${finMoney(Math.max(0,(inv.totalNet||0)-(inv.amountPaid||0)),cur)}</td></tr>`).join("")}
+    <table><thead><tr><th>Date</th><th>Invoice #</th><th>Treatment</th><th>Total</th><th>Paid</th><th>Balance</th></tr></thead><tbody>
+      ${selected.map(inv=>`<tr><td>${new Date(inv.date).toLocaleDateString()}</td><td>${escapeHtml(inv.invoiceNumber||"")}</td><td>${escapeHtml(invoiceTreatmentsBrief(inv)||"—")}</td><td>${finMoney(inv.totalNet||0,cur)}</td><td>${finMoney(inv.amountPaid||0,cur)}</td><td>${finMoney(Math.max(0,(inv.totalNet||0)-(inv.amountPaid||0)),cur)}</td></tr>`).join("")}
     </tbody></table>`;
   printDocument({ title: "Invoices", patient, clinic, docDate: new Date().toLocaleDateString(), bodyHtml, signHtml: await buildSignBlock(patient.treatingDoctor) });
   logActivity("Printed selected invoices for "+patient.name, {patientId: patient.id});
@@ -36256,9 +36281,11 @@ async function printSelectedReceipts(selected, patient){
   const clinic = clinics.find(c=>c.id===patient.preferredClinicId);
   const cur = await finCurrency();
   selected.sort((a,b)=> new Date(a.date)-new Date(b.date));
+  const invoices = await dbGetAll("invoices");
+  const claims = selected.some(p=>p.claimId) ? await dbGetAll("insuranceClaims") : [];
   const bodyHtml = `<h2 style="margin:0 0 10px;">Receipts</h2>
-    <table><thead><tr><th>Date</th><th>Receipt #</th><th>Amount</th><th>Mode</th></tr></thead><tbody>
-      ${selected.map(p=>`<tr><td>${new Date(p.date).toLocaleDateString()}</td><td>${escapeHtml(p.receiptNumber||"")}</td><td>${finMoney(p.amount||0,cur)}</td><td>${escapeHtml(p.mode||"")}</td></tr>`).join("")}
+    <table><thead><tr><th>Date</th><th>Receipt #</th><th>Treatment</th><th>Amount</th><th>Mode</th></tr></thead><tbody>
+      ${selected.map(p=>`<tr><td>${new Date(p.date).toLocaleDateString()}</td><td>${escapeHtml(p.receiptNumber||"")}</td><td>${escapeHtml(receiptTreatmentsBrief(p, invoices, claims))}</td><td>${finMoney(p.amount||0,cur)}</td><td>${escapeHtml(p.mode||"")}</td></tr>`).join("")}
     </tbody></table>`;
   printDocument({ title: "Receipts", patient, clinic, docDate: new Date().toLocaleDateString(), bodyHtml, signHtml: await buildSignBlock(patient.treatingDoctor) });
   logActivity("Printed selected receipts for "+patient.name, {patientId: patient.id});

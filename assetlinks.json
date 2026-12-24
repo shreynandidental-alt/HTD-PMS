@@ -1,0 +1,26 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.healingtouch.pms",
+      "sha256_cert_fingerprints": [
+        "A7:48:99:9C:65:9B:E4:6F:17:8F:20:8B:00:1E:5D:3D:EE:5D:AC:B4:51:49:A4:C2:CB:E0:38:CD:BF:0C:41:C6"
+      ]
+    }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.healingtouch.chat",
+      "sha256_cert_fingerprints": [
+        "A7:48:99:9C:65:9B:E4:6F:17:8F:20:8B:00:1E:5D:3D:EE:5D:AC:B4:51:49:A4:C2:CB:E0:38:CD:BF:0C:41:C6"
+      ]
+    }
+  }
+]

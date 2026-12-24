@@ -9,6 +9,14 @@
     {
       "source": "/api/test-whatsapp",
       "destination": "/api/send-whatsapp?__test=1"
+    },
+    {
+      "source": "/f/:token/:name*",
+      "destination": "/api/wa-inbox?f=:token"
+    },
+    {
+      "source": "/.well-known/assetlinks.json",
+      "destination": "/assetlinks.json"
     }
   ]
 }
