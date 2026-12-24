@@ -8,9 +8,18 @@
 //   templates                       approved templates with their body text
 //   media      {mediaId}            a photo/document as a data: URL (<= 4 MB)
 //   status                          is the inbox receiving? (last webhook)
+//   patients_index                  names + numbers for the chat app's search
+//   find_patient {q}                look up one patient by name start / number
+// POST raw file (Content-Type application/octet-stream) = send a photo or
+//   document; details in X-File (URI-encoded JSON {phone,name,mime,caption,
+//   patientName}). Inside the 24-hour window it goes as a real attachment;
+//   outside it the file is saved and sent as a link on "document_message".
+// GET ?f=<token>                    the saved file (public, unguessable link;
+//                                   vercel.json maps /f/<token>/<name> here)
 //   alert_get / alert_save {numbers[], on, gapHours} / alert_test
 //                                   WhatsApp alerts to the doctor for new chats
 
+import crypto from "node:crypto";
 import { templatePayload } from "./_lib/meta.js";
 import { HTB_PHONE_ID, HTB_WABA_ID, db, graph, normPhone, saveMessage, verifyStaff, getAlertConfig, sendStaffAlert, buildBriefing, getBriefingConfig, sendBriefing, graphTemplateSend } from "./_lib/htbuddy.js";
 
@@ -33,13 +42,89 @@ function countParams(text) {
   return m.reduce((mx, x) => Math.max(mx, Number(x.replace(/\D/g, ""))), 0);
 }
 
+// What WhatsApp accepts as an attachment, by type.
+const FILE_KINDS = {
+  "image/jpeg": "image", "image/png": "image", "video/mp4": "video",
+  "application/pdf": "document", "text/plain": "document",
+  "application/msword": "document", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "document",
+  "application/vnd.ms-excel": "document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "document",
+  "application/vnd.ms-powerpoint": "document", "application/vnd.openxmlformats-officedocument.presentationml.presentation": "document",
+};
+const MAX_FILE = 4.3 * 1024 * 1024; // Vercel's request limit is 4.5 MB
+const CHUNK = 900 * 1024;           // Firestore documents hold up to 1 MB
+const SITE = "https://htd-pms.vercel.app";
+const safeName = (n) => String(n || "file").replace(/[^\w.\- ]+/g, "").replace(/\s+/g, " ").trim().slice(-80) || "file";
+
+async function storeFile(fs, buf, info) {
+  const token = crypto.randomBytes(18).toString("base64url");
+  const parts = Math.ceil(buf.length / CHUNK);
+  const ref = fs.collection("waFiles").doc(token);
+  for (let i = 0; i < parts; i++) await ref.collection("parts").doc(String(i)).set({ d: buf.subarray(i * CHUNK, (i + 1) * CHUNK) });
+  await ref.set({ name: info.name, mime: info.mime, size: buf.length, parts, phone: info.phone, by: info.by, createdAt: new Date().toISOString() });
+  return `${SITE}/f/${token}/${encodeURIComponent(info.name.replace(/ /g, "_"))}`;
+}
+async function serveFile(req, res) {
+  const token = String((req.query && req.query.f) || "");
+  if (!/^[\w-]{24}$/.test(token)) return res.status(404).send("This link isn't valid. Please contact Healing Touch Dental.");
+  const ref = db().collection("waFiles").doc(token);
+  const snap = await ref.get();
+  if (!snap.exists) return res.status(404).send("We couldn't find this file. Please contact Healing Touch Dental.");
+  const f = snap.data(), bufs = [];
+  for (let i = 0; i < f.parts; i++) { const p = await ref.collection("parts").doc(String(i)).get(); bufs.push(Buffer.from(p.data().d)); }
+  const inline = f.mime === "application/pdf" || /^image\//.test(f.mime) || f.mime === "video/mp4";
+  res.setHeader("Content-Type", FILE_KINDS[f.mime] ? f.mime : "application/octet-stream");
+  res.setHeader("Content-Disposition", `${inline ? "inline" : "attachment"}; filename="${safeName(f.name)}"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  return res.status(200).send(Buffer.concat(bufs));
+}
+async function sendFile(req, res, who) {
+  const buf = Buffer.isBuffer(req.body) ? req.body : null;
+  if (!buf || !buf.length) return res.status(400).json({ error: "The file is empty" });
+  if (buf.length > MAX_FILE) return res.status(413).json({ error: "File is larger than 4 MB" });
+  let x; try { x = JSON.parse(decodeURIComponent(String(req.headers["x-file"] || ""))); } catch { return res.status(400).json({ error: "File details are missing" }); }
+  const phone = normPhone(x.phone), kind = FILE_KINDS[x.mime], name = safeName(x.name), caption = String(x.caption || "").trim().slice(0, 1000);
+  if (phone.length < 11) return res.status(400).json({ error: "Phone number is required" });
+  if (!kind) return res.status(400).json({ error: "WhatsApp doesn't accept this file type. Use a photo, PDF, Word, Excel, PowerPoint, text or MP4 file." });
+  const fs = db();
+  const ts = await fs.collection("waThreads").doc(phone).get();
+  const t = ts.exists ? ts.data() : {};
+  const open = t.lastInboundAt && Date.now() - new Date(t.lastInboundAt).getTime() < DAY;
+  if (open) {
+    const form = new FormData();
+    form.append("messaging_product", "whatsapp");
+    form.append("type", x.mime);
+    form.append("file", new Blob([buf], { type: x.mime }), name);
+    const u = await fetch(`https://graph.facebook.com/${(process.env.WA_API_VERSION || "v25.0").trim()}/${HTB_PHONE_ID()}/media`, { method: "POST", headers: { Authorization: `Bearer ${process.env.WA_ACCESS_TOKEN.trim()}` }, body: form });
+    const uj = await u.json().catch(() => ({}));
+    if (!u.ok || !uj.id) return res.status(400).json({ error: (uj.error && uj.error.message) || "WhatsApp didn't accept the file" });
+    const part = { id: uj.id };
+    if (caption) part.caption = caption;
+    if (kind === "document") part.filename = name;
+    const id = await sendToMeta(phone, { type: kind, [kind]: part });
+    const m = await saveMessage({ id, phone, dir: "out", type: kind, mediaId: uj.id, mime: x.mime, filename: name, caption: caption || undefined, ts: new Date().toISOString(), status: "sent", by: who.email });
+    return res.json({ ok: true, how: "attachment", message: m });
+  }
+  const link = await storeFile(fs, buf, { name, mime: x.mime, phone, by: who.email });
+  const params = [String(x.patientName || t.patientName || t.profileName || "Patient").replace(/\s+/g, " ").trim() || "Patient", link];
+  const id = await sendToMeta(phone, { type: "template", template: await templatePayload("document_message", "en", params) });
+  const m = await saveMessage({ id, phone, dir: "out", type: "template", template: "document_message", params, text: "📄 " + name + "\n" + link, fileUrl: link, filename: name, mime: x.mime, ts: new Date().toISOString(), status: "sent", by: who.email });
+  return res.json({ ok: true, how: "link", message: m });
+}
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
+  if (req.method === "GET" && req.query && req.query.f) {
+    try { return await serveFile(req, res); } catch (e) { console.error("[wa file]", e); return res.status(503).send("This file can't be opened right now. Please try again later."); }
+  }
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   if (!process.env.WA_ACCESS_TOKEN) return res.status(503).json({ error: "WA_ACCESS_TOKEN is not set in Vercel" });
   let who;
   try { who = await verifyStaff(req); } catch (e) { return res.status(e.status || 401).json({ error: e.message }); }
 
+  if (String(req.headers["content-type"] || "").startsWith("application/octet-stream")) {
+    try { return await sendFile(req, res, who); } catch (e) { return res.status(e.status || 500).json({ error: e.message || String(e) }); }
+  }
   const b = req.body || {};
   const fs = db();
   try {
@@ -134,6 +219,22 @@ export default async function handler(req, res) {
         out.sort((a, b2) => a.name.localeCompare(b2.name));
         return res.json({ templates: out });
       }
+      case "patients_index": {
+        const snap = await fs.collection("patients").select("name", "mobile", "whatsappNumber", "code", "status").get();
+        const patients = []; snap.forEach((d) => { const p = d.data(); if (p.status !== "Archived" && (p.whatsappNumber || p.mobile)) patients.push({ id: d.id, n: p.name || "", m: String(p.whatsappNumber || p.mobile), c: p.code || "" }); });
+        return res.json({ patients });
+      }
+      case "find_patient": {
+        const q = String(b.q || "").trim(), d = q.replace(/\D/g, "");
+        const found = {};
+        const add = (snap) => snap.forEach((x) => { const p = x.data(); if (p.status !== "Archived" && (p.whatsappNumber || p.mobile)) found[x.id] = { id: x.id, n: p.name || "", m: String(p.whatsappNumber || p.mobile), c: p.code || "" }; });
+        if (d.length >= 5) add(await fs.collection("patients").where("mobile", ">=", d).where("mobile", "<", d + "\uf8ff").limit(10).get());
+        else if (q.length >= 2) {
+          const title = q.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+          for (const v of new Set([q, title, q.toUpperCase()])) add(await fs.collection("patients").where("name", ">=", v).where("name", "<", v + "\uf8ff").limit(10).get());
+        }
+        return res.json({ patients: Object.values(found) });
+      }
       case "media": {
         if (!/^\d+$/.test(String(b.mediaId || ""))) return res.status(400).json({ error: "Bad media id" });
         const info = await graph(String(b.mediaId));
@@ -141,6 +242,7 @@ export default async function handler(req, res) {
         if (info.data.file_size && info.data.file_size > 4 * 1024 * 1024) return res.status(413).json({ error: "File is larger than 4 MB" });
         const r = await graph(info.data.url, { raw: true });
         const buf = Buffer.from(await r.arrayBuffer());
+        if (b.raw) { res.setHeader("Content-Type", info.data.mime_type || "application/octet-stream"); return res.status(200).send(buf); }
         return res.json({ dataUrl: `data:${info.data.mime_type || "application/octet-stream"};base64,${buf.toString("base64")}`, mime: info.data.mime_type });
       }
       case "alert_get": {
