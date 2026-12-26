@@ -165,11 +165,10 @@ export async function patientsIndex(maxAgeMs = 864e5) {
   } catch (e) { if (c) return c.list || []; throw e; }
 }
 async function findPatient(phone) {
-  try { return await matchPatient(phone); }
-  catch (e) {
-    const c = await chat.rt.get("wa/p"); if (!c) throw e;
-    const p = (c.list || []).find((x) => last10(x.m) === last10(phone)); return p ? { id: p.id, name: p.n } : null;
-  }
+  const c = await chat.rt.get("wa/p");
+  const p = c && (c.list || []).find((x) => last10(x.m) === last10(phone));
+  if (p) return { id: p.id, name: p.n };
+  return matchPatient(phone);
 }
 
 // ---------------------------------------------------------------------------
