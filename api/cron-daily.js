@@ -47,6 +47,8 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 // which only download records changed since their last sync, pick it up.
 const TS = () => ({ _ts: FieldValue.serverTimestamp() });
 import { getAuth } from "firebase-admin/auth";
+import * as mirror from "./_lib/mirror.js";
+import * as chat from "./_lib/chatstore.js";
 
 function getDb() {
   if (!getApps().length) {
@@ -117,6 +119,7 @@ function v(x) { const s = x == null ? "" : String(x).trim(); return s || "-"; }
 // scheduled run and the PMS's back-up trigger ever run at the same moment,
 // a patient still only gets ONE message.
 async function claim(db, ref, sentField) {
+  if (db.isMirror) return db.claim(ref, sentField);
   return db.runTransaction(async (t) => {
     const snap = await t.get(ref);
     if (!snap.exists) return false;
@@ -159,6 +162,22 @@ export default async function handler(req, res) {
     if (!process.env.CRON_SECRET) await logRun({ status: "error", error: "CRON_SECRET is not set in Vercel environment variables" });
     return res.status(401).json({ error: "Unauthorized" });
   }
+  // Afternoon run (just after Firestore's daily limit resets): refresh the
+  // copies that chats and the 9 AM messages use. Sends nothing.
+  if (req.query && req.query.sync === "1") {
+    const out = { mirror: await mirror.sync(db) };
+    try {
+      if (await chat.ready()) {
+        const { previewOf, patientsIndex, getAlertConfig, getBriefingConfig } = await import("./_lib/htbuddy.js");
+        await getAlertConfig(); await getBriefingConfig();
+        out.chats = await chat.migrate(previewOf);
+        out.patients = (await patientsIndex(36e5)).length;
+        out.cleaned = await mirror.cleanPub();
+      }
+    } catch (e) { out.error = e.message; }
+    console.log("[cron-daily] sync " + JSON.stringify(out));
+    return res.status(200).json(out);
+  }
   if (!activeBackend()) {
     console.error("[cron-daily] ABORTED: WhatsApp is not configured.");
     await logRun({ status: "error", error: "WA_ACCESS_TOKEN / WA_PHONE_NUMBER_ID are not set in Vercel environment variables" });
@@ -167,6 +186,16 @@ export default async function handler(req, res) {
 
   const summary = { appointmentReminders: { sent: 0, skipped: 0, failed: 0 }, birthdays: { sent: 0, skipped: 0, failed: 0 }, sixMonthFollowUps: { sent: 0, skipped: 0, failed: 0 }, caseFollowUps: { sent: 0, skipped: 0, failed: 0 }, emailReminders: { sent: 0, skipped: 0, failed: 0 }, errors: [] };
   await logRun({ status: "running", startedAt: new Date().toISOString(), trigger: caller, backend: activeBackend() });
+
+  // Work from the copy, so a used-up Firestore limit can't stop the messages.
+  // The catch-up is tried first; if Firestore refuses, the copy is still
+  // current because the PMS sends every save to it straight away.
+  let source = "firestore", caughtUp = null;
+  try {
+    caughtUp = await mirror.sync(db);
+    if (await mirror.usable()) { db = mirror.mirrorDb(db); source = "copy"; }
+  } catch (e) { console.warn("[cron-daily] copy not available: " + e.message); }
+  summary.source = source; summary.caughtUp = !!(caughtUp && caughtUp.ok);
 
   const today = todayIST();
   const todayParts = istDateParts(new Date());
@@ -428,7 +457,7 @@ export default async function handler(req, res) {
     const bc = await getBriefingConfig();
     if (bc.on) {
       const ref = db.collection("htbConfig").doc("briefing");
-      const done = await db.runTransaction(async (tx) => {
+      const done = db.isMirror ? !(await mirror.claimOnce("briefing_" + todayKey)) : await db.runTransaction(async (tx) => {
         const cur = (await tx.get(ref)).data() || {};
         if (cur.lastCronDate === todayKey) return true;
         tx.set(ref, { lastCronDate: todayKey }, { merge: true });

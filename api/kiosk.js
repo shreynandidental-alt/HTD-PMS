@@ -22,6 +22,9 @@ import { initializeApp, cert, getApps } from "firebase-admin/app";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import crypto from "node:crypto";
+import { pushRows } from "./_lib/mirror.js";
+// Keeps the WhatsApp copy of the patient current; never blocks the kiosk.
+const toWa = (id, p) => pushRows([{ s: "patients", i: id, d: p }]).catch(() => {});
 
 const BUCKET = (process.env.FIREBASE_STORAGE_BUCKET || "htd-pms.firebasestorage.app").trim();
 export const config = { api: { bodyParser: { sizeLimit: "3mb" } } };
@@ -208,6 +211,7 @@ export default async function handler(req, res) {
       if (!p.photo && body.photo) { const url = await savePhoto(doc.id, body.photo); if (url) patch.photo = url; }
       patch.updatedAt = nowIso(); patch._ts = FieldValue.serverTimestamp();
       await ref.set(patch, { merge: true });
+      await toWa(doc.id, { ...p, ...patch });
       await logActivity(db, renamed ? "Patient changed their name via Kiosk: " + renamed + " → " + patch.name : "Patient profile updated via Kiosk: " + (patch.name || p.name), doc.id);
       return res.status(200).json({ ok: true, name: patch.name || p.name });
     }
@@ -243,6 +247,7 @@ export default async function handler(req, res) {
         status: "Active", createdAt: nowIso(), _ts: FieldValue.serverTimestamp(),
       };
       await db.collection("patients").doc(id).set(patient);
+      await toWa(id, patient);
       await logActivity(db, "New patient registered via Kiosk: " + patient.name, id);
       return res.status(200).json({ ok: true, returning: false, name: patient.name, code });
     }

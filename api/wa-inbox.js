@@ -22,6 +22,7 @@
 import crypto from "node:crypto";
 import { templatePayload } from "./_lib/meta.js";
 import * as chat from "./_lib/chatstore.js";
+import * as mirror from "./_lib/mirror.js";
 import { getThread, patchThread, patientsIndex, setAlertConfig, previewOf, HTB_PHONE_ID, HTB_WABA_ID, db, graph, normPhone, saveMessage, verifyStaff, getAlertConfig, sendStaffAlert, buildBriefing, getBriefingConfig, sendBriefing, graphTemplateSend } from "./_lib/htbuddy.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -125,6 +126,11 @@ export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   if (req.method === "GET" && req.query && req.query.f) {
     try { return await serveFile(req, res); } catch (e) { console.error("[wa file]", e); return res.status(503).send("This file can't be opened right now. Please try again later."); }
+  }
+  // A document opened from a WhatsApp link (used when Firestore is over its limit).
+  if (req.method === "GET" && req.query && req.query.pub) {
+    try { const d = await mirror.getPub(String(req.query.pub), String(req.query.t || "")); return d ? res.status(200).json(d) : res.status(404).json({ error: "Not found" }); }
+    catch (e) { return res.status(503).json({ error: "Try again shortly" }); }
   }
   if (req.method !== "POST") return res.status(405).json({ error: "POST only" });
   if (!process.env.WA_ACCESS_TOKEN) return res.status(503).json({ error: "WA_ACCESS_TOKEN is not set in Vercel" });
@@ -242,6 +248,10 @@ export default async function handler(req, res) {
         out.sort((a, b2) => a.name.localeCompare(b2.name));
         return res.json({ templates: out });
       }
+      // The PMS sends each save here so the 9 AM messages always have it.
+      case "mirror": return res.json(await mirror.pushRows((b.rows || []).slice(0, 3000), !!b.soft, b.marks));
+      case "pub_put": return res.json({ ok: await mirror.putPub(String(b.store || ""), b.doc) });
+      case "pub_del": return res.json({ ok: await mirror.delPub(String(b.store || ""), String(b.id || "")) });
       case "patients_index": {
         const patients = await patientsIndex(b.fresh ? 36e5 : 864e5);
         return res.json({ patients });
