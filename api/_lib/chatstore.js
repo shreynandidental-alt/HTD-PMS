@@ -26,9 +26,9 @@ const URLS = () => process.env.FIREBASE_DATABASE_URL ? [process.env.FIREBASE_DAT
 let base = "", missUntil = 0;
 
 async function token() { db(); return (await getApps()[0].options.credential.getAccessToken()).access_token; }
-async function call(url, method, path, body, query) {
+async function call(url, method, path, body, query, extra) {
   const r = await fetch(`${url}/${path}.json${query ? "?" + query : ""}`, {
-    method, headers: Object.assign({ Authorization: "Bearer " + await token() }, body === undefined ? {} : { "Content-Type": "application/json" }),
+    method, headers: Object.assign({ Authorization: "Bearer " + await token() }, body === undefined ? {} : { "Content-Type": "application/json" }, extra),
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!r.ok) throw Object.assign(new Error("Chat database error " + r.status), { status: 502, http: r.status });
@@ -38,6 +38,8 @@ export const rt = {
   get: (p, q) => call(base, "GET", p, undefined, q),
   put: (p, v) => call(base, "PUT", p, v, "print=silent").catch(silent),
   patch: (p, v) => call(base, "PATCH", p, v, "print=silent").catch(silent),
+  // Saves only if nothing is there yet; otherwise fails with http 412.
+  create: (p, v) => call(base, "PUT", p, v, "", { "if-match": "null_etag" }),
   del: (p) => call(base, "DELETE", p, undefined, "print=silent").catch(silent),
 };
 // print=silent answers 204 with no body, which r.json() rejects: that is success.

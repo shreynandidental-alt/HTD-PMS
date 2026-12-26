@@ -307,8 +307,13 @@ export async function buildBriefing(fs) {
 }
 
 export async function getBriefingConfig() {
-  const snap = await db().collection("htbConfig").doc("briefing").get();
-  const c = snap.exists ? snap.data() : {};
+  const has = await chat.ready();
+  let c;
+  try {
+    const snap = await db().collection("htbConfig").doc("briefing").get();
+    c = snap.exists ? snap.data() : {};
+    if (has) await chat.rt.put("wa/cfg/briefing", { on: c.on !== false, template: c.template || null });
+  } catch (e) { if (!has) throw e; c = (await chat.rt.get("wa/cfg/briefing")) || {}; }
   return { on: c.on !== false, template: c.template || "daily_briefing", raw: c };
 }
 
