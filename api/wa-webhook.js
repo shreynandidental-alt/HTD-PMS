@@ -9,7 +9,7 @@
 // checked and unsigned/forged requests are rejected.
 
 import crypto from "node:crypto";
-import { HTB_PHONE_ID, saveMessage, db, normPhone, maybeAlertStaff } from "./_lib/htbuddy.js";
+import { HTB_PHONE_ID, saveMessage, getThread, setMessageStatus, normPhone, maybeAlertStaff } from "./_lib/htbuddy.js";
 
 export const config = { api: { bodyParser: false } };
 
@@ -78,18 +78,14 @@ export default async function handler(req, res) {
         if (!v.metadata || v.metadata.phone_number_id !== phoneId) continue;
         for (const msg of v.messages || []) {
           const m = fromIncoming(msg, v.contacts);
-          const prev = await db().collection("waThreads").doc(normPhone(m.phone)).get().catch(() => null);
-          const prevIn = prev && prev.exists ? prev.data().lastInboundAt : null;
+          const prevIn = (await getThread(normPhone(m.phone)).catch(() => ({}))).lastInboundAt || null;
           const saved = await saveMessage(m);
           await maybeAlertStaff(saved, prevIn); // WhatsApp alert to the doctor (HT Buddy > Alerts)
         }
         for (const st of v.statuses || []) {
-          const ref = db().collection("waMessages").doc(st.id);
-          const snap = await ref.get();
-          if (!snap.exists) continue; // only track messages the PMS sent
           const upd = { status: st.status, statusAt: tsOf(st.timestamp) };
           if (st.errors && st.errors[0]) upd.error = (st.errors[0].title || "") + (st.errors[0].error_data && st.errors[0].error_data.details ? " - " + st.errors[0].error_data.details : "");
-          await ref.set(upd, { merge: true });
+          await setMessageStatus(st.id, upd);
         }
       }
     }

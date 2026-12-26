@@ -21,7 +21,8 @@
 
 import crypto from "node:crypto";
 import { templatePayload } from "./_lib/meta.js";
-import { HTB_PHONE_ID, HTB_WABA_ID, db, graph, normPhone, saveMessage, verifyStaff, getAlertConfig, sendStaffAlert, buildBriefing, getBriefingConfig, sendBriefing, graphTemplateSend } from "./_lib/htbuddy.js";
+import * as chat from "./_lib/chatstore.js";
+import { getThread, patchThread, patientsIndex, setAlertConfig, previewOf, HTB_PHONE_ID, HTB_WABA_ID, db, graph, normPhone, saveMessage, verifyStaff, getAlertConfig, sendStaffAlert, buildBriefing, getBriefingConfig, sendBriefing, graphTemplateSend } from "./_lib/htbuddy.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -57,26 +58,35 @@ const safeName = (n) => String(n || "file").replace(/[^\w.\- ]+/g, "").replace(/
 
 async function storeFile(fs, buf, info) {
   const token = crypto.randomBytes(18).toString("base64url");
+  const link = `${SITE}/f/${token}/${encodeURIComponent(info.name.replace(/ /g, "_"))}`;
+  if (await chat.ready()) {
+    await chat.rt.put("waf/" + token, { name: info.name, mime: info.mime, size: buf.length, phone: info.phone, by: info.by, createdAt: new Date().toISOString(), data: buf.toString("base64") });
+    return link;
+  }
   const parts = Math.ceil(buf.length / CHUNK);
   const ref = fs.collection("waFiles").doc(token);
   for (let i = 0; i < parts; i++) await ref.collection("parts").doc(String(i)).set({ d: buf.subarray(i * CHUNK, (i + 1) * CHUNK) });
   await ref.set({ name: info.name, mime: info.mime, size: buf.length, parts, phone: info.phone, by: info.by, createdAt: new Date().toISOString() });
-  return `${SITE}/f/${token}/${encodeURIComponent(info.name.replace(/ /g, "_"))}`;
+  return link;
 }
 async function serveFile(req, res) {
   const token = String((req.query && req.query.f) || "");
   if (!/^[\w-]{24}$/.test(token)) return res.status(404).send("This link isn't valid. Please contact Healing Touch Dental.");
-  const ref = db().collection("waFiles").doc(token);
-  const snap = await ref.get();
-  if (!snap.exists) return res.status(404).send("We couldn't find this file. Please contact Healing Touch Dental.");
-  const f = snap.data(), bufs = [];
-  for (let i = 0; i < f.parts; i++) { const p = await ref.collection("parts").doc(String(i)).get(); bufs.push(Buffer.from(p.data().d)); }
+  let f = (await chat.ready()) ? await chat.rt.get("waf/" + token) : null, data;
+  if (f) data = Buffer.from(f.data, "base64");
+  else {
+    const ref = db().collection("waFiles").doc(token), snap = await ref.get(), bufs = [];
+    if (!snap.exists) return res.status(404).send("We couldn't find this file. Please contact Healing Touch Dental.");
+    f = snap.data();
+    for (let i = 0; i < f.parts; i++) { const p = await ref.collection("parts").doc(String(i)).get(); bufs.push(Buffer.from(p.data().d)); }
+    data = Buffer.concat(bufs);
+  }
   const inline = f.mime === "application/pdf" || /^image\//.test(f.mime) || f.mime === "video/mp4";
   res.setHeader("Content-Type", FILE_KINDS[f.mime] ? f.mime : "application/octet-stream");
   res.setHeader("Content-Disposition", `${inline ? "inline" : "attachment"}; filename="${safeName(f.name)}"`);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
-  return res.status(200).send(Buffer.concat(bufs));
+  return res.status(200).send(data);
 }
 async function sendFile(req, res, who) {
   const buf = Buffer.isBuffer(req.body) ? req.body : null;
@@ -87,8 +97,7 @@ async function sendFile(req, res, who) {
   if (phone.length < 11) return res.status(400).json({ error: "Phone number is required" });
   if (!kind) return res.status(400).json({ error: "WhatsApp doesn't accept this file type. Use a photo, PDF, Word, Excel, PowerPoint, text or MP4 file." });
   const fs = db();
-  const ts = await fs.collection("waThreads").doc(phone).get();
-  const t = ts.exists ? ts.data() : {};
+  const t = await getThread(phone);
   const open = t.lastInboundAt && Date.now() - new Date(t.lastInboundAt).getTime() < DAY;
   if (open) {
     const form = new FormData();
@@ -128,11 +137,16 @@ export default async function handler(req, res) {
   const b = req.body || {};
   const fs = db();
   try {
+    const has = await chat.ready();
     switch (b.action) {
       case "threads": {
         // With "since", return only chats that changed after that time: a
         // refresh with no new messages costs 1 read instead of ~150.
         const since = typeof b.since === "string" && b.since ? b.since : "";
+        if (has) {
+          if (!since && !b.v) await chat.migrate(previewOf);
+          return res.json(Object.assign(await chat.threads(since, b.v), { phone: "7827913595" }));
+        }
         const q = since
           ? fs.collection("waThreads").where("lastAt", ">", since).orderBy("lastAt", "desc").limit(150)
           : fs.collection("waThreads").orderBy("lastAt", "desc").limit(150);
@@ -142,6 +156,11 @@ export default async function handler(req, res) {
       }
       case "messages": {
         const phone = normPhone(b.phone);
+        if (has) {
+          const t = (await chat.thread(phone)) || { phone };
+          if (typeof b.since === "string" && b.since && String(t.lastAt || "") <= b.since) return res.json({ unchanged: true, thread: t });
+          return res.json({ messages: (await chat.messages(phone)).slice(-300), thread: t });
+        }
         // Nothing new in this chat since the caller's copy: answer from the
         // chat summary alone (1 read) instead of re-reading every message.
         if (typeof b.since === "string" && b.since) {
@@ -160,6 +179,10 @@ export default async function handler(req, res) {
         // newest first, for Communication -> WhatsApp Log.
         const days = Math.min(Math.max(Number(b.days) || 7, 1), 366);
         const since = new Date(Date.now() - days * DAY).toISOString();
+        if (has) {
+          const T = (await chat.rt.get("wa/t")) || {};
+          return res.json({ days, messages: (await chat.sentSince(since)).slice(0, 3000).map((m) => { const t = T[m.phone] || {}; return Object.assign({}, m, { patientId: m.patientId || t.patientId || "", patientName: t.patientName || t.profileName || "" }); }) });
+        }
         const snap = await fs.collection("waMessages").where("ts", ">=", since).get();
         const out = []; snap.forEach((d) => { const m = d.data(); if (m.dir === "out") out.push(m); });
         out.sort((x, y) => String(y.ts).localeCompare(String(x.ts)));
@@ -175,7 +198,7 @@ export default async function handler(req, res) {
       }
       case "read": {
         const phone = normPhone(b.phone);
-        await fs.collection("waThreads").doc(phone).set({ unread: 0 }, { merge: true });
+        await patchThread(phone, { unread: 0 });
         return res.json({ ok: true });
       }
       case "send_text": {
@@ -183,8 +206,8 @@ export default async function handler(req, res) {
         const text = String(b.text || "").trim();
         if (!phone || !text) return res.status(400).json({ error: "Phone and message are required" });
         if (text.length > 4096) return res.status(400).json({ error: "Message is too long (max 4096 characters)" });
-        const t = await fs.collection("waThreads").doc(phone).get();
-        const lastIn = t.exists && t.data().lastInboundAt ? new Date(t.data().lastInboundAt).getTime() : 0;
+        const t = await getThread(phone);
+        const lastIn = t.lastInboundAt ? new Date(t.lastInboundAt).getTime() : 0;
         if (!lastIn || Date.now() - lastIn > DAY) return res.status(400).json({ error: "More than 24 hours since this patient's last message - send a template instead.", needTemplate: true });
         const id = await sendToMeta(phone, { type: "text", text: { preview_url: true, body: text } });
         const m = await saveMessage({ id, phone, dir: "out", type: "text", text, ts: new Date().toISOString(), status: "sent", by: who.email });
@@ -220,8 +243,7 @@ export default async function handler(req, res) {
         return res.json({ templates: out });
       }
       case "patients_index": {
-        const snap = await fs.collection("patients").select("name", "mobile", "whatsappNumber", "code", "status").get();
-        const patients = []; snap.forEach((d) => { const p = d.data(); if (p.status !== "Archived" && (p.whatsappNumber || p.mobile)) patients.push({ id: d.id, n: p.name || "", m: String(p.whatsappNumber || p.mobile), c: p.code || "" }); });
+        const patients = await patientsIndex(b.fresh ? 36e5 : 864e5);
         return res.json({ patients });
       }
       case "find_patient": {
@@ -253,7 +275,7 @@ export default async function handler(req, res) {
         const numbers = (Array.isArray(b.numbers) ? b.numbers : String(b.numbers || "").split(/[,\s]+/))
           .map((n) => normPhone(n)).filter((n) => n.length >= 11 && n.length <= 15).slice(0, 5);
         const gap = Math.min(48, Math.max(0.25, Number(b.gapHours) || 3));
-        await fs.collection("htbConfig").doc("alerts").set({ numbers, on: b.on !== false, gapHours: gap, updatedBy: who.email, updatedAt: new Date().toISOString(), lastError: "" }, { merge: true });
+        await setAlertConfig({ numbers, on: b.on !== false, gapHours: gap, updatedBy: who.email, updatedAt: new Date().toISOString(), lastError: "" });
         return res.json({ ok: true, numbers, gapHours: gap });
       }
       case "alert_test": {
@@ -281,8 +303,10 @@ export default async function handler(req, res) {
         return res.json({ ok: true, sent: r.sent });
       }
       case "status": {
-        const snap = await fs.collection("waThreads").orderBy("lastAt", "desc").limit(30).get();
-        let lastIn = null; snap.forEach((d) => { const x = d.data().lastInboundAt; if (x && (!lastIn || x > lastIn)) lastIn = x; });
+        const rows = [];
+        if (has) rows.push(...Object.values((await chat.rt.get("wa/t")) || {}));
+        else (await fs.collection("waThreads").orderBy("lastAt", "desc").limit(30).get()).forEach((d) => rows.push(d.data()));
+        let lastIn = null; rows.forEach((d) => { const x = d.lastInboundAt; if (x && (!lastIn || x > lastIn)) lastIn = x; });
         return res.json({ lastInbound: lastIn, phoneId: HTB_PHONE_ID() });
       }
       default:
