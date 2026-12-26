@@ -45,6 +45,7 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:ro
 .sent .who{display:flex;gap:8px}.sent .who b{flex:1;font-weight:600}
 .sent .tn{font-size:12.5px;color:var(--deep);font-weight:600;margin:1px 0}
 .sent p{margin:2px 0 5px;color:var(--mut);font-size:14px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
+.info{margin:0 14px 8px;padding:10px 12px;border-radius:12px;background:var(--out);font-size:13.5px}
 .sum{display:flex;flex-wrap:wrap;gap:4px 16px;padding:4px 14px 10px;border-bottom:1px solid var(--line)}
 .st{font-size:12.5px;color:var(--mut)}.st.read,.st.delivered{color:var(--deep)}.st.failed{color:var(--red);font-weight:600}
 #chat{background:var(--wall);z-index:2}
@@ -165,7 +166,7 @@ async function loadThreads(){
   const newest = threads.reduce((m,t)=>String(t.lastAt||"")>m?t.lastAt:m,"");
   // "v" says which version of the list this phone has; no change = tiny answer.
   const since = threads.length && !loadThreads.v && (polls++ % 15) ? newest : "";
-  try{ const j = await api("threads", loadThreads.v?{v:loadThreads.v}:since?{since}:{}); loadThreads.v=j.v;
+  try{ const j = await api("threads", loadThreads.v?{v:loadThreads.v}:since&&!loadThreads.copying?{since}:{}); loadThreads.v=j.copying?0:j.v; loadThreads.copying=j.copying;
     if(j.delta){ const by={}; threads.concat(j.threads).forEach(t=>by[t.phone]=t); threads=Object.values(by); } else threads=j.threads;
     threads.sort((a,b)=>String(b.lastAt||"").localeCompare(String(a.lastAt||""))); loadThreads.err=""; loadThreads.ok=true;
   }catch(e){ loadThreads.err=e.message; }
@@ -176,7 +177,7 @@ function drawList(){
   const q=$("q").value, L=$("list"); $("pills").hidden = tab!=="sent"; $("fab").hidden = tab!=="chats";
   if(tab==="chats"){
     const list = threads.filter(t=>match(q,name(t),t.profileName,t.phone));
-    L.innerHTML = list.map(t=>`<button class="row" data-p="${esc(t.phone)}"><span class="av">${esc(initials(name(t)))}</span><span class="mid"><span class="l1"><b>${esc(name(t))}</b><span class="tm ${t.unread?"new":""}">${t.lastAt?when(t.lastAt):""}</span></span><span class="l2"><span>${t.lastDir==="out"?"You: ":""}${esc(t.lastPreview)}</span>${t.unread?`<span class="un">${t.unread}</span>`:""}</span></span></button>`).join("")
+    L.innerHTML = (loadThreads.copying?`<div class="info">Chats from before 26 Dec, 7 PM are being copied to new storage. They appear here by themselves after the 1:30 PM reset. New messages work normally.</div>`:"")+list.map(t=>`<button class="row" data-p="${esc(t.phone)}"><span class="av">${esc(initials(name(t)))}</span><span class="mid"><span class="l1"><b>${esc(name(t))}</b><span class="tm ${t.unread?"new":""}">${t.lastAt?when(t.lastAt):""}</span></span><span class="l2"><span>${t.lastDir==="out"?"You: ":""}${esc(t.lastPreview)}</span>${t.unread?`<span class="un">${t.unread}</span>`:""}</span></span></button>`).join("")
       || `<div class="note">${loadThreads.err?`<b>Couldn't load chats</b>${esc(loadThreads.err)}`:!loadThreads.ok?"Loading chats…":q?"<b>No chats match</b>Tap + to find any patient.":"<b>No chats yet</b>Tap + to message a patient."}</div>`;
     L.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>openChat(threads.find(t=>t.phone===b.dataset.p)));
   } else {
