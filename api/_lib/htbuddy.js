@@ -1,6 +1,7 @@
 // HT Buddy - the PMS's WhatsApp chat for 7827913595 (Meta Cloud API, direct).
 // Shared helpers for api/wa-webhook.js (Meta -> PMS) and api/wa-inbox.js
-// (PMS screen -> Meta). Conversations are stored in Firestore:
+// (PMS screen -> Meta). Conversations are stored in Realtime Database (see
+// _lib/chatstore.js); if that database does not exist, in Firestore:
 //   waThreads/{phone}   one row per patient number: name, last message,
 //                       unread count, lastInboundAt (24-hour reply window)
 //   waMessages/{wamid}  every message in or out (text, media id, status)
@@ -12,6 +13,7 @@
 import { initializeApp, cert, getApps } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import * as chat from "./chatstore.js";
 
 export const HTB_PHONE_ID = () => (process.env.HTB_PHONE_ID || "1475794725608484").trim();
 export const HTB_WABA_ID = () => (process.env.HTB_WABA_ID || "1413283470522382").trim();
@@ -102,6 +104,17 @@ export async function saveMessage(m) {
   const id = m.id || ("local_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8));
   const doc = Object.assign({}, m, { id, phone, savedAt: new Date().toISOString() });
   Object.keys(doc).forEach((k) => doc[k] === undefined && delete doc[k]);
+  if (await chat.ready()) {
+    const cur = await chat.thread(phone);
+    // The same Meta id can be saved twice (webhook retry): don't count it as new.
+    const t = cur || { phone, createdAt: doc.ts, unread: 0 };
+    if (!t.patientId && !t.matchTried) {
+      try { const p = await findPatient(phone); t.matchTried = true; if (p) { t.patientId = p.id; t.patientName = p.name; } } catch (e) { /* try again on the next message */ }
+    }
+    rowUpdate(t, doc, m);
+    await chat.putMessage(doc, t);
+    return doc;
+  }
   await fs.collection("waMessages").doc(id).set(doc, { merge: true });
 
   const tRef = fs.collection("waThreads").doc(phone);
@@ -112,12 +125,51 @@ export async function saveMessage(m) {
     const p = await matchPatient(phone).catch(() => null);
     if (p) { t.patientId = p.id; t.patientName = p.name; }
   }
+  rowUpdate(t, doc, m);
+  await tRef.set(t, { merge: true });
+  return doc;
+}
+function rowUpdate(t, doc, m) {
   if (m.profileName) t.profileName = m.profileName;
   if (!t.lastAt || doc.ts >= t.lastAt) { t.lastAt = doc.ts; t.lastPreview = previewOf(doc); t.lastDir = doc.dir; }
   if (doc.dir === "in") { t.unread = (t.unread || 0) + 1; t.lastInboundAt = doc.ts; }
-  t.phone = phone;
-  await tRef.set(t, { merge: true });
-  return doc;
+  t.phone = doc.phone;
+}
+
+// One conversation row / delivery status, wherever chats are stored.
+export async function getThread(phone) {
+  if (await chat.ready()) return (await chat.thread(phone)) || {};
+  const s = await db().collection("waThreads").doc(phone).get(); return s.exists ? s.data() : {};
+}
+export async function patchThread(phone, patch) {
+  if (await chat.ready()) return chat.setThread(phone, patch);
+  return db().collection("waThreads").doc(phone).set(patch, { merge: true });
+}
+export async function setMessageStatus(id, upd) {
+  if (await chat.ready()) return chat.setStatus(id, upd);
+  const ref = db().collection("waMessages").doc(id);
+  if ((await ref.get()).exists) await ref.set(upd, { merge: true });
+}
+
+// Patient names + numbers: one Firestore read of the patients a day at most,
+// kept in the chat database, so search works when Firestore's quota is used up.
+export async function patientsIndex(maxAgeMs = 864e5) {
+  const has = await chat.ready();
+  const c = has ? await chat.rt.get("wa/p") : null;
+  if (c && Date.now() - c.at < maxAgeMs) return c.list || [];
+  try {
+    const snap = await db().collection("patients").select("name", "mobile", "whatsappNumber", "code", "status").get();
+    const list = []; snap.forEach((d) => { const p = d.data(); if (p.status !== "Archived" && (p.whatsappNumber || p.mobile)) list.push({ id: d.id, n: p.name || "", m: String(p.whatsappNumber || p.mobile), c: p.code || "" }); });
+    if (has) await chat.rt.put("wa/p", { at: Date.now(), list });
+    return list;
+  } catch (e) { if (c) return c.list || []; throw e; }
+}
+async function findPatient(phone) {
+  try { return await matchPatient(phone); }
+  catch (e) {
+    const c = await chat.rt.get("wa/p"); if (!c) throw e;
+    const p = (c.list || []).find((x) => last10(x.m) === last10(phone)); return p ? { id: p.id, name: p.n } : null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -128,8 +180,13 @@ export async function saveMessage(m) {
 // Only for a new chat, or when the patient writes again after `gapHours`
 // (default 3) of silence - not for every line of one conversation.
 export async function getAlertConfig() {
-  const snap = await db().collection("htbConfig").doc("alerts").get();
-  const c = snap.exists ? snap.data() : {};
+  const has = await chat.ready();
+  let c = has ? await chat.rt.get("wa/cfg/alerts") : null;
+  if (!c) {
+    const snap = await db().collection("htbConfig").doc("alerts").get();
+    c = snap.exists ? snap.data() : {};
+    if (has && snap.exists) await chat.rt.put("wa/cfg/alerts", c);
+  }
   return {
     on: c.on !== false && !!(c.numbers && c.numbers.length),
     numbers: Array.isArray(c.numbers) ? c.numbers : [],
@@ -137,6 +194,12 @@ export async function getAlertConfig() {
     template: c.template || "staff_alert",
     raw: c,
   };
+}
+
+export async function setAlertConfig(patch) {
+  const has = await chat.ready();
+  if (has) { await getAlertConfig(); await chat.rt.patch("wa/cfg/alerts", patch); }
+  try { await db().collection("htbConfig").doc("alerts").set(patch, { merge: true }); } catch (e) { if (!has) throw e; }
 }
 
 const oneLine = (s, n) => String(s || "").replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim().slice(0, n) || "-";
@@ -177,14 +240,14 @@ export async function maybeAlertStaff(msg, prevInboundAt) {
     if (cfg.numbers.some((n) => normPhone(n) === from)) return; // the doctor replying to the alert itself
     const gapMs = cfg.gapHours * 3600 * 1000;
     if (prevInboundAt && new Date(msg.ts || Date.now()) - new Date(prevInboundAt) < gapMs) return;
-    const t = (await db().collection("waThreads").doc(from).get()).data() || {};
+    const t = await getThread(from);
     const who = (t.patientName || t.profileName || msg.profileName || "New contact") + " (+" + from + ")" + (t.patientId ? "" : " - not yet linked to a patient");
     const details = previewOf(msg);
     for (const n of cfg.numbers) {
       try { await sendStaffAlert(n, who, details, from, cfg.template); }
-      catch (e) { console.error("[htb alert]", n, e.message); await db().collection("htbConfig").doc("alerts").set({ lastError: e.message, lastErrorAt: new Date().toISOString() }, { merge: true }); }
+      catch (e) { console.error("[htb alert]", n, e.message); await setAlertConfig({ lastError: e.message, lastErrorAt: new Date().toISOString() }); }
     }
-    await db().collection("waThreads").doc(from).set({ lastAlertAt: new Date().toISOString() }, { merge: true });
+    await patchThread(from, { lastAlertAt: new Date().toISOString() });
   } catch (e) {
     console.error("[htb alert]", e.message);
   }
