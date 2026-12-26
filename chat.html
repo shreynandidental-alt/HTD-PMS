@@ -45,6 +45,7 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:ro
 .sent .who{display:flex;gap:8px}.sent .who b{flex:1;font-weight:600}
 .sent .tn{font-size:12.5px;color:var(--deep);font-weight:600;margin:1px 0}
 .sent p{margin:2px 0 5px;color:var(--mut);font-size:14px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
+.sum{display:flex;flex-wrap:wrap;gap:4px 16px;padding:4px 14px 10px;border-bottom:1px solid var(--line)}
 .st{font-size:12.5px;color:var(--mut)}.st.read,.st.delivered{color:var(--deep)}.st.failed{color:var(--red);font-weight:600}
 #chat{background:var(--wall);z-index:2}
 #chat .top{padding-left:4px}.nm{flex:1;min-width:0}.nm b{display:block;font-size:16.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nm small{color:#a9b8b2}
@@ -85,7 +86,7 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:ro
   <div class="find"><input id="q" type="search" placeholder="Search name or number" autocomplete="off" aria-label="Search name or number"></div>
   <div class="pills" id="pills" hidden>
     <select id="fDays" aria-label="Period"><option value="1">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
-    <select id="fKind" aria-label="Type"><option value="template" selected>Templates</option><option value="">All sent</option></select>
+    <select id="fKind" aria-label="Type"><option value="" selected>All messages</option><option value="template">Templates only</option></select>
     <select id="fSt" aria-label="Status"><option value="">Any status</option><option value="sent">Sent</option><option value="delivered">Delivered</option><option value="read">Read</option><option value="failed">Failed</option></select>
   </div>
   <div class="body" id="list"></div>
@@ -131,7 +132,7 @@ const name = t => t.patientName || t.profileName || fmtP(t.phone);
 const initials = s => (s.replace(/[^\p{L}\p{M}\d ]/gu,"").trim().split(/\s+/).slice(0,2).map(w=>[...w][0]||"").join("")||"#").toUpperCase();
 const hm = d => new Date(d).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
 const when = d => { const x = new Date(d), n = new Date(); return x.toDateString()===n.toDateString() ? hm(d) : x.toLocaleDateString([], {day:"numeric",month:"short"}); };
-const STATUS = {sent:"Sent",delivered:"Delivered",read:"Read",failed:"Failed"};
+const STATUS = {sent:"Sent, not delivered yet",delivered:"Delivered",read:"Read",failed:"Failed"};
 let threads = [], cur = null, msgs = [], tab = "chats", tpls = null, sentLog = null, polls = 0, mPolls = 0, busy = false, people = null, toastT;
 const media = {};
 const toast = m => { const t=$("toast"); t.textContent=m; t.hidden=false; clearTimeout(toastT); toastT=setTimeout(()=>t.hidden=true,4200); };
@@ -149,7 +150,7 @@ const api = async (action,data) => (await post({"Content-Type":"application/json
 /* ---------- sign in ---------- */
 onAuthStateChanged(auth, u=>{
   $("login").hidden = !!u; $("home").hidden = !u;
-  if(!u){ threads=[]; cur=null; $("chat").hidden=true; return; }
+  if(!u){ threads=[]; loadThreads.v=0; cur=null; $("chat").hidden=true; return; }
   drawList(); loadThreads(); loadTpls().catch(()=>{});
   const p = norm(new URLSearchParams(location.search).get("p")); if(p){ history.replaceState(null,"",location.pathname); openChat({phone:p}); }
 });
@@ -162,8 +163,9 @@ $("lr").onclick = async ()=>{ const e=$("le").value.trim(); if(!e) return toast(
 /* ---------- lists ---------- */
 async function loadThreads(){
   const newest = threads.reduce((m,t)=>String(t.lastAt||"")>m?t.lastAt:m,"");
-  const since = threads.length && (polls++ % 15) ? newest : "";
-  try{ const j = await api("threads", since?{since}:{});
+  // "v" says which version of the list this phone has; no change = tiny answer.
+  const since = threads.length && !loadThreads.v && (polls++ % 15) ? newest : "";
+  try{ const j = await api("threads", loadThreads.v?{v:loadThreads.v}:since?{since}:{}); loadThreads.v=j.v;
     if(j.delta){ const by={}; threads.concat(j.threads).forEach(t=>by[t.phone]=t); threads=Object.values(by); } else threads=j.threads;
     threads.sort((a,b)=>String(b.lastAt||"").localeCompare(String(a.lastAt||""))); loadThreads.err=""; loadThreads.ok=true;
   }catch(e){ loadThreads.err=e.message; }
@@ -182,7 +184,8 @@ function drawList(){
     if(sentLog.err){ L.innerHTML=`<div class="note"><b>Couldn't load sent messages</b>${esc(sentLog.err)}</div>`; return; }
     const k=$("fKind").value, s=$("fSt").value;
     const list = sentLog.filter(m=>(!k||m.type===k)&&(!s||(m.status||"sent")===s)&&match(q,m.patientName,m.phone,m.template,bodyOf(m)));
-    L.innerHTML = list.slice(0,400).map((m,i)=>`<button class="sent" data-i="${sentLog.indexOf(m)}"><span class="who"><b>${esc(m.patientName||fmtP(m.phone))}</b><span class="tm">${new Date(m.ts).toLocaleDateString([], {day:"numeric",month:"short"})}, ${hm(m.ts)}</span></span>${m.template?`<div class="tn">${esc(nice(m.template))}</div>`:""}<p>${esc(bodyOf(m)||fileLabel(m))}</p><span class="st ${esc(m.status)}">${STATUS[m.status]||"Sent"}${m.status==="failed"&&m.error?": "+esc(m.error):""}</span></button>`).join("") || `<div class="note"><b>Nothing sent</b>No messages match these filters.</div>`;
+    const n={}; list.forEach(m=>{ const x=m.status||"sent"; n[x]=(n[x]||0)+1; });
+    L.innerHTML = (list.length?`<div class="sum">${["read","delivered","sent","failed"].filter(x=>n[x]).map(x=>`<span class="st ${x==="sent"?"":x}"><b>${n[x]}</b> ${({read:"read",delivered:"delivered",sent:"not delivered yet",failed:"failed"})[x]}</span>`).join("")}</div>`:"")+list.slice(0,400).map((m,i)=>`<button class="sent" data-i="${sentLog.indexOf(m)}"><span class="who"><b>${esc(m.patientName||fmtP(m.phone))}</b><span class="tm">${new Date(m.ts).toLocaleDateString([], {day:"numeric",month:"short"})}, ${hm(m.ts)}</span></span>${m.template?`<div class="tn">${esc(nice(m.template))}</div>`:""}<p>${esc(bodyOf(m)||fileLabel(m))}</p><span class="st ${m.status==="sent"?"":esc(m.status)}">${STATUS[m.status]||STATUS.sent}${m.status==="failed"&&m.error?": "+esc(m.error):""}</span></button>`).join("") || `<div class="note"><b>Nothing sent</b>No messages match these filters.</div>`;
     L.querySelectorAll("[data-i]").forEach(b=>b.onclick=()=>{ const m=sentLog[b.dataset.i]; openChat(threads.find(t=>t.phone===m.phone)||{phone:m.phone,patientName:m.patientName}); });
   }
 }
@@ -255,12 +258,12 @@ function closeSheet(){ $("sheet").hidden=$("dim").hidden=true; }
 $("dim").onclick=()=>closeSheet();
 window.onpopstate=()=>{ if(!$("view").hidden){ $("view").hidden=true; if(cur) history.pushState({chat:1},""); return; } if(!$("sheet").hidden){ closeSheet(); if(cur) history.pushState({chat:1},""); return; } if(cur) closeChat(); };
 $("menu").onclick=()=>{ openSheet(`<h2>HT Chat</h2><p>${esc(auth.currentUser.email)}<br>Sending from +91 78279 13595</p><button class="mi" id="mR">Refresh patient list</button><button class="mi" id="mP">Open the full PMS</button><button class="mi" id="mO">Sign out</button>`);
-  $("mR").onclick=()=>{ localStorage.removeItem("htchatPeople"); people=null; closeSheet(); loadPeople().then(()=>toast("Patient list updated"),e=>toast(e.message)); };
+  $("mR").onclick=()=>{ localStorage.removeItem("htchatPeople"); people=null; closeSheet(); loadPeople(true).then(()=>toast("Patient list updated"),e=>toast(e.message)); };
   $("mP").onclick=()=>location.href="/"; $("mO").onclick=()=>{ if(!confirm("Sign out of HT Chat and the PMS on this phone?")) return; localStorage.removeItem("htchatPeople"); people=null; closeSheet(); signOut(auth); }; };
 // Patient names and numbers are kept on the phone for a week, so searching costs no database reads.
-async function loadPeople(){ if(people) return people;
+async function loadPeople(fresh){ if(people) return people;
   try{ const c=JSON.parse(localStorage.getItem("htchatPeople")); if(c&&Date.now()-c.at<6048e5) return people=c.list; }catch(e){}
-  people=(await api("patients_index")).patients; try{ localStorage.setItem("htchatPeople",JSON.stringify({at:Date.now(),list:people})); }catch(e){} return people; }
+  people=(await api("patients_index",{fresh:!!fresh})).patients; try{ localStorage.setItem("htchatPeople",JSON.stringify({at:Date.now(),list:people})); }catch(e){} return people; }
 $("fab").onclick=()=>{ openSheet(`<h2>New chat</h2><p>Find a patient, or type any 10-digit number.</p><div class="fld"><input id="nq" type="search" placeholder="Name, number or patient ID" autocomplete="off" aria-label="Find a patient"></div><div id="nl" style="min-height:44dvh"></div>`);
   const q=$("nq"); let tm, extra=[]; q.focus();
   const go=p=>openChat(threads.find(t=>t.phone===norm(p.m))||{phone:norm(p.m),patientId:p.id,patientName:p.n});
