@@ -144,8 +144,8 @@ export default async function handler(req, res) {
         // refresh with no new messages costs 1 read instead of ~150.
         const since = typeof b.since === "string" && b.since ? b.since : "";
         if (has) {
-          if (!since && !b.v) await chat.migrate(previewOf);
-          return res.json(Object.assign(await chat.threads(since, b.v), { phone: "7827913595" }));
+          const st = !since && !b.v ? await chat.migrate(previewOf) : { done: true };
+          return res.json(Object.assign(await chat.threads(since, b.v), { phone: "7827913595", copying: !st.done }));
         }
         const q = since
           ? fs.collection("waThreads").where("lastAt", ">", since).orderBy("lastAt", "desc").limit(150)

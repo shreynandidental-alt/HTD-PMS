@@ -9,7 +9,8 @@
 // checked and unsigned/forged requests are rejected.
 
 import crypto from "node:crypto";
-import { HTB_PHONE_ID, saveMessage, getThread, setMessageStatus, normPhone, maybeAlertStaff } from "./_lib/htbuddy.js";
+import * as chat from "./_lib/chatstore.js";
+import { previewOf, patientsIndex, HTB_PHONE_ID, saveMessage, getThread, setMessageStatus, normPhone, maybeAlertStaff } from "./_lib/htbuddy.js";
 
 export const config = { api: { bodyParser: false } };
 
@@ -22,6 +23,7 @@ function readRaw(req) {
   });
 }
 
+let lastCare = 0;
 function tsOf(sec) { return new Date((Number(sec) || Date.now() / 1000) * 1000).toISOString(); }
 
 function fromIncoming(msg, contacts) {
@@ -92,5 +94,7 @@ export default async function handler(req, res) {
   } catch (e) {
     console.error("[wa-webhook]", e);
   }
+  // Finish copying the older chats once Firestore has quota again.
+  try { if (Date.now() - lastCare > 600000 && await chat.ready()) { lastCare = Date.now(); const st = await chat.migrate(previewOf); if (st.done) await patientsIndex(); } } catch (e) { console.error("[chat copy]", e.message); }
   return res.status(200).send("OK");
 }
